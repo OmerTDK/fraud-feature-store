@@ -128,11 +128,11 @@ def test_rejects_naive_timestamp(timestamp_field: str) -> None:
 
 
 def test_normalizes_aware_non_utc_timestamps_to_utc() -> None:
-    berlin_offset = timezone(timedelta(hours=2))
+    plus_two_offset = timezone(timedelta(hours=2))
     event = TransactionEvent(
         **build_event_payload(
-            event_time=datetime(2026, 1, 15, 14, 30, 0, tzinfo=berlin_offset),
-            ingested_at=datetime(2026, 1, 15, 14, 30, 5, tzinfo=berlin_offset),
+            event_time=datetime(2026, 1, 15, 14, 30, 0, tzinfo=plus_two_offset),
+            ingested_at=datetime(2026, 1, 15, 14, 30, 5, tzinfo=plus_two_offset),
         )
     )
 
