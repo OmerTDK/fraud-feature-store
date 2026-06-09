@@ -3,10 +3,16 @@ name = "fraud-feature-store"
 version = "0.1.0"
 description = "Point-in-time-correct fraud feature store with provable online/offline parity"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2.13.4",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0"]
+
+[build-system]
+requires = ["uv_build>=0.11.19,<0.12.0"]
+build-backend = "uv_build"
 
 [tool.ruff]
 line-length = 100
