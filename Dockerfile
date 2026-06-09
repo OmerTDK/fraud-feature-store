@@ -4,10 +4,10 @@ WORKDIR /app
 
 ENV UV_LINK_MODE=copy
 
-COPY pyproject.toml ./
-RUN uv sync --no-install-project
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-install-project
 
 COPY . .
-RUN uv sync
+RUN uv sync --locked
 
 CMD ["uv", "run", "pytest", "-v"]
