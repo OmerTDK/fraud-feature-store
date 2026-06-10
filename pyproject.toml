@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Point-in-time-correct fraud feature store with provable online/offline parity"
 requires-python = ">=3.12"
 dependencies = [
+    "duckdb>=1.5.3",
     "pyarrow>=24.0.0",
     "pydantic>=2.13.4",
 ]
