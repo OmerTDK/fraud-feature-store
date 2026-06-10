@@ -56,11 +56,17 @@ scenario ("taking control of customers' accounts and try to empty the funds by
 transferring to another account and then cashing out of the system"): one TRANSFER
 drains 75–95% of the victim's balance into a fresh mule account, then 2–4 CASH_OUTs at
 30–300 second gaps empty the mule. Episodes are injected until the configured fraud
-rate (default 0.1%, matching the Kaggle PaySim dataset's 0.129%) is met.
+rate is met (default 0.1%; for comparison, the Kaggle PaySim dataset reports 0.129%).
+Episodes are injected whole: generation stops at the first episode that reaches the
+target, so the realized fraud rate can overshoot the configured rate by up to one
+episode. Victims are drawn independently per episode, so two episodes can share a
+victim — legal and ledger-consistent: the second takeover drains whatever balance the
+first left behind.
 
-**`ingested_at` is simulated** as `event_time + lag`, lag exponential with mean 180s,
-clamped to [5s, 30min] — a realistic pipeline delay, small enough that most windows are
-unaffected and large enough that some are: the property leakage tests need.
+**`ingested_at` is simulated** as `event_time + lag`, lag drawn from a shifted
+exponential (a fixed 5s offset plus an exponential with mean 180s), clamped above at
+30min — a realistic pipeline delay, small enough that most windows are unaffected and
+large enough that some are: the property leakage tests need.
 
 **Monetary precision contract: `max_digits=18, decimal_places=2`** on every monetary
 field, enforced by pydantic at the schema boundary (rejects, never rounds) and carried
