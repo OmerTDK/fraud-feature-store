@@ -48,8 +48,17 @@ FIXTURE_EVENTS = [
         AS_OF - timedelta(minutes=30),
         transaction_type=TransactionType.CASH_OUT,
         amount=Decimal("100.00"),
+        origin_balance_before=Decimal("1000.00"),
+        origin_balance_after=Decimal("900.00"),
     ),
-    build_event("txn-a2", "acct-a", AS_OF - timedelta(hours=2), amount=Decimal("50.00")),
+    build_event(
+        "txn-a2",
+        "acct-a",
+        AS_OF - timedelta(hours=2),
+        amount=Decimal("50.00"),
+        origin_balance_before=Decimal("1050.00"),
+        origin_balance_after=Decimal("1000.00"),
+    ),
     build_event(
         "txn-a3",
         "acct-a",
@@ -290,3 +299,27 @@ def test_seconds_since_last_transaction_is_null_without_history(transactions_pat
     )
 
     assert rows["r1"]["seconds_since_last_transaction"] is None
+
+
+def test_balance_volatility_is_the_population_stddev_of_balances(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["balance_volatility_24h"] == pytest.approx(50.0)
+
+
+def test_balance_volatility_is_zero_for_a_single_knowable_event(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-b")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["balance_volatility_24h"] == 0.0
+
+
+def test_balance_volatility_is_null_when_window_is_empty(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-z")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["balance_volatility_24h"] is None

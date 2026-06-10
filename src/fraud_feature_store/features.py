@@ -138,6 +138,18 @@ CASH_OUT_SHARE_24H = FeatureDefinition(
     ),
 )
 
+BALANCE_VOLATILITY_24H = FeatureDefinition(
+    name="balance_volatility_24h",
+    window=timedelta(hours=24),
+    dtype="DOUBLE",
+    aggregation_sql="stddev_pop(events.origin_balance_after) FILTER (WHERE {in_window})",
+    as_of_semantics=(
+        "Population standard deviation of the account's post-transaction origin balance over "
+        "event_time in (as_of - 24 hours, as_of], using only events knowable at as_of; "
+        "0.0 for a single knowable transaction, NULL when the window has none."
+    ),
+)
+
 FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _transaction_count_feature("txn_count_1h", timedelta(hours=1), "1 hour"),
     _transaction_count_feature("txn_count_24h", timedelta(hours=24), "24 hours"),
@@ -147,4 +159,5 @@ FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _total_amount_feature("total_amount_7d", timedelta(days=7), "7 days"),
     CASH_OUT_SHARE_24H,
     SECONDS_SINCE_LAST_TRANSACTION,
+    BALANCE_VOLATILITY_24H,
 )
