@@ -63,7 +63,7 @@ def build_training_set(
         ValueError: If the cutoff is timezone-naive.
     """
     return _build_frame(
-        transactions_path, labels_path, training_run_cutoff, enforce_label_availability=True
+        transactions_path, labels_path, training_run_cutoff, should_enforce_label_availability=True
     )
 
 
@@ -82,7 +82,7 @@ def build_leaky_training_set(
     tests and the skew demonstration diff this frame against the correct one.
     """
     return _build_frame(
-        transactions_path, labels_path, training_run_cutoff, enforce_label_availability=False
+        transactions_path, labels_path, training_run_cutoff, should_enforce_label_availability=False
     )
 
 
@@ -90,14 +90,14 @@ def _build_frame(
     transactions_path: Path,
     labels_path: Path,
     training_run_cutoff: datetime,
-    enforce_label_availability: bool,
+    should_enforce_label_availability: bool,
 ) -> pa.Table:
     if training_run_cutoff.tzinfo is None:
         raise ValueError(
             f"training_run_cutoff must be timezone-aware, got naive {training_run_cutoff}"
         )
     labeled_transactions = _query_labeled_transactions(
-        transactions_path, labels_path, training_run_cutoff, enforce_label_availability
+        transactions_path, labels_path, training_run_cutoff, should_enforce_label_availability
     )
     features = compute_features_as_of(
         transactions_path,
@@ -111,9 +111,9 @@ def _query_labeled_transactions(
     transactions_path: Path,
     labels_path: Path,
     training_run_cutoff: datetime,
-    enforce_label_availability: bool,
+    should_enforce_label_availability: bool,
 ) -> pa.Table:
-    availability_filter = LABEL_AVAILABILITY_FILTER if enforce_label_availability else ""
+    availability_filter = LABEL_AVAILABILITY_FILTER if should_enforce_label_availability else ""
     query = LABELED_TRANSACTIONS_QUERY.format(label_availability_filter=availability_filter)
     connection = duckdb.connect()
     connection.execute(SET_SESSION_TIMEZONE_UTC)
