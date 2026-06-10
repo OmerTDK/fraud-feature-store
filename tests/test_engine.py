@@ -260,3 +260,33 @@ def test_cash_out_share_dilutes_only_on_the_naive_axis(transactions_path: Path) 
 
     assert knowable["r1"]["cash_out_share_24h"] == pytest.approx(100.0 / 150.0)
     assert naive["r1"]["cash_out_share_24h"] == pytest.approx(100.0 / 220.0)
+
+
+def test_seconds_since_last_transaction_uses_the_latest_knowable_event(
+    transactions_path: Path,
+) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["seconds_since_last_transaction"] == 1800.0
+
+
+def test_seconds_since_last_transaction_shrinks_on_the_naive_axis(
+    transactions_path: Path,
+) -> None:
+    request = [build_request("r1", "acct-a")]
+
+    knowable = compute_rows_by_request_id(transactions_path, request, AsOfAxis.INGESTED_AT)
+    naive = compute_rows_by_request_id(transactions_path, request, AsOfAxis.EVENT_TIME)
+
+    assert knowable["r1"]["seconds_since_last_transaction"] == 1800.0
+    assert naive["r1"]["seconds_since_last_transaction"] == 300.0
+
+
+def test_seconds_since_last_transaction_is_null_without_history(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-z")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["seconds_since_last_transaction"] is None

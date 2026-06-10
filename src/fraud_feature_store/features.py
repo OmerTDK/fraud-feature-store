@@ -103,6 +103,22 @@ def _total_amount_feature(name: str, window: timedelta, window_label: str) -> Fe
     )
 
 
+MICROSECONDS_PER_SECOND = 1_000_000
+
+SECONDS_SINCE_LAST_TRANSACTION = FeatureDefinition(
+    name="seconds_since_last_transaction",
+    window=None,
+    dtype="DOUBLE",
+    aggregation_sql=(
+        f"date_diff('microsecond', max(events.event_time), {{as_of}}) / {MICROSECONDS_PER_SECOND}.0"
+    ),
+    as_of_semantics=(
+        "Seconds between as_of and the event_time of the account's most recent transaction "
+        "knowable at as_of, over the full history; NULL when the account has no knowable "
+        "transactions."
+    ),
+)
+
 CASH_OUT_SHARE_24H = FeatureDefinition(
     name="cash_out_share_24h",
     window=timedelta(hours=24),
@@ -130,4 +146,5 @@ FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _total_amount_feature("total_amount_24h", timedelta(hours=24), "24 hours"),
     _total_amount_feature("total_amount_7d", timedelta(days=7), "7 days"),
     CASH_OUT_SHARE_24H,
+    SECONDS_SINCE_LAST_TRANSACTION,
 )
