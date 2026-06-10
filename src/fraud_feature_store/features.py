@@ -48,6 +48,14 @@ class FeatureDefinition(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def validate_window_is_whole_seconds(self) -> Self:
+        """Reject sub-second windows; the engine renders windows as whole-second INTERVALs,
+        so a sub-second remainder would silently truncate to an empty window."""
+        if self.window is not None and self.window.microseconds != 0:
+            raise ValueError(f"window must be a whole number of seconds, got {self.window}")
+        return self
+
+    @model_validator(mode="after")
     def validate_window_placeholder_consistency(self) -> Self:
         """Tie the window declaration to its use inside the aggregation SQL."""
         has_placeholder = WINDOW_PREDICATE_PLACEHOLDER in self.aggregation_sql

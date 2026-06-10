@@ -52,6 +52,14 @@ def test_rejects_non_positive_window(bad_window: timedelta) -> None:
         build_definition(window=bad_window)
 
 
+@pytest.mark.parametrize(
+    "fractional_window", [timedelta(milliseconds=500), timedelta(seconds=1, microseconds=1)]
+)
+def test_rejects_window_with_sub_second_precision(fractional_window: timedelta) -> None:
+    with pytest.raises(ValidationError, match="whole number of seconds"):
+        build_definition(window=fractional_window)
+
+
 def test_rejects_windowed_definition_without_window_placeholder() -> None:
     with pytest.raises(ValidationError, match=r"must reference \{in_window\}"):
         build_definition(aggregation_sql="count(events.transaction_id)")
