@@ -39,6 +39,10 @@ INGESTION_LAG_UPPER_CLAMP_SECONDS = 1800.0
 LABEL_DELAY_UPPER_CLAMP_DAYS = 90.0
 LABEL_DELAY_LOWER_CLAMP_DAYS = 1.0
 EXTREME_DRAW = 1e12
+HIGH_FRAUD_RATE_FOR_EPISODE_SAMPLING = 0.01
+FRAUD_TRANSFER_MIN_DRAIN_SHARE = Decimal("0.75")
+FRAUD_TRANSFER_MAX_DRAIN_SHARE = Decimal("0.95")
+CENT_ROUNDING_TOLERANCE = Decimal("0.01")
 MAX_CASH_OUT_CHAIN_GAP = timedelta(hours=1)
 MIN_REALISTIC_FRAUD_RATE = 0.0005
 MAX_REALISTIC_FRAUD_RATE = 0.002
@@ -58,6 +62,11 @@ def build_config(**overrides: object) -> GeneratorConfig:
 @pytest.fixture(scope="module")
 def stream() -> GeneratedStream:
     return generate_stream(build_config())
+
+
+@pytest.fixture(scope="module")
+def high_fraud_stream() -> GeneratedStream:
+    return generate_stream(build_config(fraud_rate=HIGH_FRAUD_RATE_FOR_EPISODE_SAMPLING))
 
 
 def expected_legitimate_count(config: GeneratorConfig) -> int:
@@ -312,6 +321,41 @@ def test_fraud_follows_transfer_then_rapid_cash_out_pattern(stream: GeneratedStr
         ]
 
         assert chained_cash_outs
+
+
+def test_fraud_transfer_drains_75_to_95_percent_of_victim_balance(
+    high_fraud_stream: GeneratedStream,
+) -> None:
+    fraud_transfers = [
+        transaction
+        for transaction in fraud_transactions(high_fraud_stream)
+        if transaction.transaction_type is TransactionType.TRANSFER
+    ]
+
+    assert fraud_transfers
+    for transfer in fraud_transfers:
+        assert transfer.origin_balance_before > 0
+        minimum_drain = (
+            FRAUD_TRANSFER_MIN_DRAIN_SHARE * transfer.origin_balance_before
+            - CENT_ROUNDING_TOLERANCE
+        )
+        maximum_drain = FRAUD_TRANSFER_MAX_DRAIN_SHARE * transfer.origin_balance_before
+
+        assert minimum_drain <= transfer.amount <= maximum_drain
+
+
+def test_fraud_cash_out_chain_empties_the_mule(high_fraud_stream: GeneratedStream) -> None:
+    cash_outs_by_mule: dict[str, list[TransactionEvent]] = defaultdict(list)
+    for transaction in fraud_transactions(high_fraud_stream):
+        if transaction.transaction_type is TransactionType.CASH_OUT:
+            cash_outs_by_mule[transaction.origin_account_id].append(transaction)
+
+    assert cash_outs_by_mule
+    for chain in cash_outs_by_mule.values():
+        chain.sort(key=lambda transaction: transaction.event_time)
+
+        assert chain[0].origin_balance_before > 0
+        assert chain[-1].origin_balance_after == Decimal("0.00")
 
 
 def test_every_transaction_has_exactly_one_label(stream: GeneratedStream) -> None:
