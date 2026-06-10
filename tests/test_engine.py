@@ -6,12 +6,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from pydantic import ValidationError
 
 from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
 from fraud_feature_store.events import TransactionEvent, TransactionType
-from fraud_feature_store.landing import write_transactions_parquet
+from fraud_feature_store.landing import TRANSACTION_SCHEMA, write_transactions_parquet
 
 AS_OF = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
 INGESTION_LAG = timedelta(seconds=10)
@@ -323,6 +325,35 @@ def test_balance_volatility_is_null_when_window_is_empty(transactions_path: Path
     )
 
     assert rows["r1"]["balance_volatility_24h"] is None
+
+
+def test_clock_skewed_event_occurring_after_as_of_is_excluded(tmp_path: Path) -> None:
+    """Parquet from a producer with clock skew can violate the pydantic
+    invariant ingested_at >= event_time; the engine must still never count an
+    event whose event_time postdates as_of."""
+    skewed_row = {
+        "transaction_id": "txn-skew",
+        "event_time": AS_OF + timedelta(minutes=10),
+        "ingested_at": AS_OF - timedelta(minutes=5),
+        "transaction_type": "PAYMENT",
+        "amount": Decimal("100.00"),
+        "origin_account_id": "acct-skew",
+        "destination_account_id": "merchant-0001",
+        "origin_balance_before": Decimal("0.00"),
+        "origin_balance_after": Decimal("0.00"),
+        "destination_balance_before": Decimal("0.00"),
+        "destination_balance_after": Decimal("0.00"),
+    }
+    skewed_path = tmp_path / "transactions.parquet"
+    pq.write_table(pa.Table.from_pylist([skewed_row], schema=TRANSACTION_SCHEMA), skewed_path)
+
+    rows = compute_rows_by_request_id(
+        skewed_path, [build_request("r1", "acct-skew")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["txn_count_1h"] == 0
+    assert rows["r1"]["total_amount_1h"] == Decimal("0.00")
+    assert rows["r1"]["seconds_since_last_transaction"] is None
 
 
 def test_engine_is_deterministic_across_runs(transactions_path: Path) -> None:

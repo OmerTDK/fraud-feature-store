@@ -106,6 +106,10 @@ def _validate_request_ids_unique(requests: Sequence[FeatureRequest]) -> None:
 
 
 def _build_feature_query(as_of_axis: AsOfAxis, features: Sequence[FeatureDefinition]) -> str:
+    # The occurrence bound (event_time <= as_of) is implied by the pydantic
+    # invariant ingested_at >= event_time, but the engine accepts arbitrary
+    # parquet; emitting it in the join keeps clock-skewed producers from
+    # leaking future-of-as_of events into any aggregate.
     feature_columns = ",\n    ".join(_feature_column_sql(feature) for feature in features)
     return f"""
 SELECT
@@ -117,6 +121,7 @@ FROM feature_requests
 LEFT JOIN events
     ON events.origin_account_id = feature_requests.account_id
     AND events.{as_of_axis.value} <= feature_requests.as_of
+    AND events.event_time <= feature_requests.as_of
 GROUP BY feature_requests.request_id, feature_requests.account_id, feature_requests.as_of
 ORDER BY feature_requests.request_id
 """
@@ -134,4 +139,7 @@ def _window_predicate_sql(feature: FeatureDefinition) -> str:
     if feature.window is None:
         return ""
     window_seconds = int(feature.window.total_seconds())
-    return f"events.event_time > feature_requests.as_of - INTERVAL {window_seconds} SECOND"
+    return (
+        f"events.event_time > feature_requests.as_of - INTERVAL {window_seconds} SECOND"
+        " AND events.event_time <= feature_requests.as_of"
+    )
