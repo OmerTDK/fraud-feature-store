@@ -11,11 +11,21 @@ from pydantic import ValidationError
 from fraud_feature_store.events import TransactionEvent, TransactionType
 from fraud_feature_store.generator import (
     MERCHANT_ACCOUNT_PREFIX,
-    PAYSIM_TYPE_MIX,
     GeneratedStream,
     GeneratorConfig,
     generate_stream,
 )
+
+# Published Table 1 shares from Lopez-Rojas, Elmir & Axelsson (2016), dataset
+# PS41840 — pinned independently of the implementation constant so that a
+# corrupted PAYSIM_TYPE_MIX fails this suite instead of redefining "expected".
+PUBLISHED_PAYSIM_TYPE_SHARES: dict[TransactionType, float] = {
+    TransactionType.CASH_OUT: 0.3659,
+    TransactionType.PAYMENT: 0.3630,
+    TransactionType.CASH_IN: 0.1833,
+    TransactionType.TRANSFER: 0.0825,
+    TransactionType.DEBIT: 0.0057,
+}
 
 TYPE_MIX_ABSOLUTE_TOLERANCE = 0.04
 MAX_INGESTION_LAG = timedelta(minutes=30)
@@ -102,7 +112,7 @@ def test_type_mix_matches_paysim_shape(stream: GeneratedStream) -> None:
     for transaction in stream.transactions:
         counts[transaction.transaction_type] += 1
 
-    for transaction_type, expected_share in PAYSIM_TYPE_MIX.items():
+    for transaction_type, expected_share in PUBLISHED_PAYSIM_TYPE_SHARES.items():
         observed_share = counts[transaction_type] / total
 
         assert observed_share == pytest.approx(expected_share, abs=TYPE_MIX_ABSOLUTE_TOLERANCE)
