@@ -14,9 +14,18 @@ from pydantic import (
     model_validator,
 )
 
+MONETARY_MAX_DIGITS = 18
+MONETARY_DECIMAL_PLACES = 2
+
 NonEmptyId = Annotated[str, Field(min_length=1)]
-PositiveAmount = Annotated[Decimal, Field(gt=0)]
-NonNegativeAmount = Annotated[Decimal, Field(ge=0)]
+PositiveAmount = Annotated[
+    Decimal,
+    Field(gt=0, max_digits=MONETARY_MAX_DIGITS, decimal_places=MONETARY_DECIMAL_PLACES),
+]
+NonNegativeAmount = Annotated[
+    Decimal,
+    Field(ge=0, max_digits=MONETARY_MAX_DIGITS, decimal_places=MONETARY_DECIMAL_PLACES),
+]
 
 
 class TransactionType(StrEnum):

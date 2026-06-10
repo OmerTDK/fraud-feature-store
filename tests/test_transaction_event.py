@@ -119,6 +119,50 @@ def test_rejects_negative_balance(balance_field: str) -> None:
         TransactionEvent(**build_event_payload(**{balance_field: Decimal("-0.01")}))
 
 
+MONETARY_FIELDS = [
+    "amount",
+    "origin_balance_before",
+    "origin_balance_after",
+    "destination_balance_before",
+    "destination_balance_after",
+]
+
+
+@pytest.mark.parametrize("monetary_field", MONETARY_FIELDS)
+def test_rejects_more_than_two_decimal_places(monetary_field: str) -> None:
+    with pytest.raises(ValidationError, match=monetary_field):
+        TransactionEvent(**build_event_payload(**{monetary_field: Decimal("250.001")}))
+
+
+@pytest.mark.parametrize("monetary_field", MONETARY_FIELDS)
+def test_rejects_more_than_eighteen_total_digits(monetary_field: str) -> None:
+    nineteen_digit_amount = Decimal("12345678901234567.89")
+
+    with pytest.raises(ValidationError, match=monetary_field):
+        TransactionEvent(**build_event_payload(**{monetary_field: nineteen_digit_amount}))
+
+
+def test_accepts_amount_at_precision_boundary() -> None:
+    eighteen_digit_amount = Decimal("9999999999999999.99")
+
+    event = TransactionEvent(
+        **build_event_payload(
+            amount=eighteen_digit_amount,
+            origin_balance_before=eighteen_digit_amount,
+        )
+    )
+
+    assert event.amount == eighteen_digit_amount
+    assert event.origin_balance_before == eighteen_digit_amount
+
+
+@pytest.mark.parametrize("coarse_amount", [Decimal("250"), Decimal("250.5")])
+def test_accepts_amounts_with_fewer_than_two_decimal_places(coarse_amount: Decimal) -> None:
+    event = TransactionEvent(**build_event_payload(amount=coarse_amount))
+
+    assert event.amount == coarse_amount
+
+
 @pytest.mark.parametrize("timestamp_field", ["event_time", "ingested_at"])
 def test_rejects_naive_timestamp(timestamp_field: str) -> None:
     naive_timestamp = datetime(2026, 1, 15, 12, 30, 0)

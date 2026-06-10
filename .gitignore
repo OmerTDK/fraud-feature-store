@@ -10,3 +10,4 @@ dbt_packages/
 logs/
 *.duckdb
 data/local/
+data/landing/

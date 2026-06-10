@@ -4,8 +4,12 @@ version = "0.1.0"
 description = "Point-in-time-correct fraud feature store with provable online/offline parity"
 requires-python = ">=3.12"
 dependencies = [
+    "pyarrow>=24.0.0",
     "pydantic>=2.13.4",
 ]
+
+[project.scripts]
+generate-transactions = "fraud_feature_store.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0"]

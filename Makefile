@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test ci docker-build docker-test
+.PHONY: help install lint test ci generate docker-build docker-test
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z][a-zA-Z0-9_-]*:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-16s %s\n", $$1, $$2}'
@@ -16,6 +16,9 @@ test: ## Run the test suite
 	uv run pytest -v
 
 ci: lint test ## Run the full CI suite locally
+
+generate: ## Generate synthetic transactions and labels into data/landing/
+	uv run generate-transactions --seed 42
 
 docker-build: ## Build the project image
 	docker build -t fraud-feature-store .
