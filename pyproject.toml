@@ -8,6 +8,9 @@ dependencies = [
     "pydantic>=2.13.4",
 ]
 
+[project.scripts]
+generate-transactions = "fraud_feature_store.cli:main"
+
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0"]
 
