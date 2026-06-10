@@ -27,9 +27,10 @@ Phase 4 parity suite, and hand-computable test fixtures.
 `fraud_feature_store.features.FEATURE_REGISTRY` defines each feature once — name, window,
 output dtype, aggregation SQL, and an explicit `as_of_semantics` statement. The engine
 (`fraud_feature_store.engine`) composes a single query: requests LEFT JOIN events on
-account and visibility, one filtered aggregate per feature, grouped per request. SQL
-strings appear in exactly two generator functions; feature authors never write join or
-visibility logic.
+account and visibility, one filtered aggregate per feature, grouped per request. SQL is
+confined to the engine's three small generator functions, two module-level query
+constants in the training builder, and the session-timezone pin; feature authors never
+write join or visibility logic.
 
 **As-of correctness is enforced structurally, in three ways:**
 
@@ -43,7 +44,11 @@ visibility logic.
    (`events.<axis> <= requests.as_of`). Feature aggregation SQL receives the window
    predicate through a validated `{in_window}` placeholder (windows are over
    `event_time`; visibility is over the chosen axis — the two-axes distinction in code).
-   A feature cannot opt out of visibility filtering because it never sees the join.
+   The placeholder contract keeps join and visibility logic out of feature authors'
+   hands; knowability itself is enforced by the visibility join, not by definition-time
+   validation. Aggregation SQL is free-form, so an expression that reaches around the
+   join — a subquery over the raw `events` view — is not rejected; review of
+   `aggregation_sql` stays load-bearing for every new registry entry.
 3. **The training builder bounds all three time axes at the cutoff.** A training row
    must have been enumerable at training time, so transactions are bounded on both of
    their axes — `event_time <= training_run_cutoff` *and* `ingested_at <=
@@ -58,9 +63,13 @@ visibility logic.
 
 Supporting decisions: the DuckDB session timezone is pinned to UTC (TIMESTAMPTZ output
 otherwise inherits the host timezone — caught by the output schema pin test on a Berlin
-machine); trailing windows are `(as_of - W, as_of]` with an exclusive lower bound; an
-event ingested exactly at `as_of` is knowable; output rows are keyed by a caller-supplied
-unique `request_id` and ordered deterministically.
+machine, and guarded in CI by a subprocess test that forces a non-UTC host zone);
+trailing windows are `(as_of - W, as_of]` with both bounds emitted explicitly, and the
+join also bounds event occurrence (`event_time <= as_of`) as defense-in-depth against
+parquet that violates the ingestion invariant; windows must be a whole number of
+seconds (validated at definition time — sub-second windows would truncate to an empty
+interval); an event ingested exactly at `as_of` is knowable; output rows are keyed by a
+caller-supplied unique `request_id` and ordered deterministically.
 
 ## Alternatives considered
 
