@@ -1,5 +1,6 @@
 """Behavioral tests for the PaySim-shaped synthetic transaction generator."""
 
+import random
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -13,6 +14,8 @@ from fraud_feature_store.generator import (
     MERCHANT_ACCOUNT_PREFIX,
     GeneratedStream,
     GeneratorConfig,
+    _draw_ingestion_lag_seconds,
+    _draw_label_delay_days,
     generate_stream,
 )
 
@@ -32,6 +35,10 @@ MAX_INGESTION_LAG = timedelta(minutes=30)
 MIN_INGESTION_LAG = timedelta(seconds=5)
 MIN_LABEL_DELAY = timedelta(days=1)
 MAX_LABEL_DELAY = timedelta(days=90)
+INGESTION_LAG_UPPER_CLAMP_SECONDS = 1800.0
+LABEL_DELAY_UPPER_CLAMP_DAYS = 90.0
+LABEL_DELAY_LOWER_CLAMP_DAYS = 1.0
+EXTREME_DRAW = 1e12
 MAX_CASH_OUT_CHAIN_GAP = timedelta(hours=1)
 MIN_REALISTIC_FRAUD_RATE = 0.0005
 MAX_REALISTIC_FRAUD_RATE = 0.002
@@ -104,6 +111,38 @@ def test_ingestion_lag_is_minutes_scale(stream: GeneratedStream) -> None:
         ingestion_lag = transaction.ingested_at - transaction.event_time
 
         assert MIN_INGESTION_LAG <= ingestion_lag <= MAX_INGESTION_LAG
+
+
+class ForcedDrawRandom(random.Random):
+    """Test double whose continuous draws always return one forced value."""
+
+    def __init__(self, forced_value: float) -> None:
+        super().__init__()
+        self.forced_value = forced_value
+
+    def expovariate(self, _lambd: float = 1.0) -> float:
+        return self.forced_value
+
+    def lognormvariate(self, _mu: float, _sigma: float) -> float:
+        return self.forced_value
+
+
+def test_ingestion_lag_clamped_at_upper_bound_for_extreme_draws() -> None:
+    lag_seconds = _draw_ingestion_lag_seconds(ForcedDrawRandom(EXTREME_DRAW))
+
+    assert lag_seconds == INGESTION_LAG_UPPER_CLAMP_SECONDS
+
+
+def test_label_delay_clamped_at_upper_bound_for_extreme_draws() -> None:
+    delay_days = _draw_label_delay_days(ForcedDrawRandom(EXTREME_DRAW))
+
+    assert delay_days == LABEL_DELAY_UPPER_CLAMP_DAYS
+
+
+def test_label_delay_clamped_at_lower_bound_for_tiny_draws() -> None:
+    delay_days = _draw_label_delay_days(ForcedDrawRandom(0.0))
+
+    assert delay_days == LABEL_DELAY_LOWER_CLAMP_DAYS
 
 
 def test_type_mix_matches_paysim_shape(stream: GeneratedStream) -> None:
