@@ -103,6 +103,25 @@ def _total_amount_feature(name: str, window: timedelta, window_label: str) -> Fe
     )
 
 
+CASH_OUT_SHARE_24H = FeatureDefinition(
+    name="cash_out_share_24h",
+    window=timedelta(hours=24),
+    dtype="DOUBLE",
+    aggregation_sql=(
+        "CASE"
+        " WHEN sum(events.amount) FILTER (WHERE {in_window}) IS NULL THEN NULL"
+        " ELSE coalesce(sum(events.amount)"
+        " FILTER (WHERE {in_window} AND events.transaction_type = 'CASH_OUT'), 0)"
+        " / sum(events.amount) FILTER (WHERE {in_window})"
+        " END"
+    ),
+    as_of_semantics=(
+        "Share of the account's originated amount that was CASH_OUT, over event_time in "
+        "(as_of - 24 hours, as_of], using only events knowable at as_of; "
+        "NULL when the window has no knowable transactions."
+    ),
+)
+
 FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _transaction_count_feature("txn_count_1h", timedelta(hours=1), "1 hour"),
     _transaction_count_feature("txn_count_24h", timedelta(hours=24), "24 hours"),
@@ -110,4 +129,5 @@ FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _total_amount_feature("total_amount_1h", timedelta(hours=1), "1 hour"),
     _total_amount_feature("total_amount_24h", timedelta(hours=24), "24 hours"),
     _total_amount_feature("total_amount_7d", timedelta(days=7), "7 days"),
+    CASH_OUT_SHARE_24H,
 )

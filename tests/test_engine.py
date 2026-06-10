@@ -226,3 +226,37 @@ def test_total_amount_over_an_empty_window_is_zero(transactions_path: Path) -> N
     )
 
     assert rows["r1"]["total_amount_24h"] == Decimal("0.00")
+
+
+def test_cash_out_share_is_the_amount_share_of_cash_outs(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["cash_out_share_24h"] == pytest.approx(100.0 / 150.0)
+
+
+def test_cash_out_share_is_zero_when_window_has_no_cash_outs(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-b")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["cash_out_share_24h"] == 0.0
+
+
+def test_cash_out_share_is_null_when_window_is_empty(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-z")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["cash_out_share_24h"] is None
+
+
+def test_cash_out_share_dilutes_only_on_the_naive_axis(transactions_path: Path) -> None:
+    request = [build_request("r1", "acct-a")]
+
+    knowable = compute_rows_by_request_id(transactions_path, request, AsOfAxis.INGESTED_AT)
+    naive = compute_rows_by_request_id(transactions_path, request, AsOfAxis.EVENT_TIME)
+
+    assert knowable["r1"]["cash_out_share_24h"] == pytest.approx(100.0 / 150.0)
+    assert naive["r1"]["cash_out_share_24h"] == pytest.approx(100.0 / 220.0)
