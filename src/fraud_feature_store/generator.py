@@ -370,8 +370,8 @@ def _apply_balance_change(
     if draft.destination_account_id.startswith(MERCHANT_ACCOUNT_PREFIX):
         return origin_before, origin_after, ZERO_BALANCE, ZERO_BALANCE
     destination_before = balances.get(draft.destination_account_id, ZERO_BALANCE)
-    money_moved = origin_after == origin_before - amount
-    destination_after = destination_before + amount if money_moved else destination_before
+    has_money_moved = origin_after == origin_before - amount
+    destination_after = destination_before + amount if has_money_moved else destination_before
     balances[draft.destination_account_id] = destination_after
     return origin_before, origin_after, destination_before, destination_after
 
