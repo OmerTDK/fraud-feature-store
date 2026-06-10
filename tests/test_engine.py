@@ -1,6 +1,9 @@
 """Tests for the offline as-of feature engine."""
 
 import inspect
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -369,6 +372,47 @@ def test_engine_is_deterministic_across_runs(transactions_path: Path) -> None:
     second_frame = compute_features_as_of(transactions_path, requests, AsOfAxis.INGESTED_AT)
 
     assert first_frame.equals(second_frame)
+
+
+SCHEMA_PROBE_SCRIPT = """
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
+
+frame = compute_features_as_of(
+    Path(sys.argv[1]),
+    [
+        FeatureRequest(
+            request_id="r1",
+            account_id="acct-a",
+            as_of=datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC),
+        )
+    ],
+    AsOfAxis.INGESTED_AT,
+)
+print(frame.schema.field("as_of").type)
+"""
+
+
+def test_session_timezone_pin_holds_on_a_non_utc_host(
+    transactions_path: Path, tmp_path: Path
+) -> None:
+    """CI hosts run UTC, where a missing session-timezone pin is invisible;
+    force a non-UTC host timezone in a subprocess so the pin is load-bearing."""
+    probe_script_path = tmp_path / "schema_probe.py"
+    probe_script_path.write_text(SCHEMA_PROBE_SCRIPT)
+
+    probe = subprocess.run(
+        [sys.executable, str(probe_script_path), str(transactions_path)],
+        env={**os.environ, "TZ": "America/New_York"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert probe.stdout.strip() == "timestamp[us, tz=UTC]"
 
 
 def test_output_schema_is_pinned(transactions_path: Path) -> None:
