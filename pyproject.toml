@@ -11,6 +11,7 @@ dependencies = [
 
 [project.scripts]
 generate-transactions = "fraud_feature_store.cli:main"
+build-training-set = "fraud_feature_store.training_cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0"]
