@@ -69,7 +69,13 @@ FIXTURE_EVENTS = [
         amount=Decimal("200.00"),
         destination_account_id="acct-x",
     ),
-    build_event("txn-a4", "acct-a", AS_OF - timedelta(days=10), amount=Decimal("400.00")),
+    build_event(
+        "txn-a4",
+        "acct-a",
+        AS_OF - timedelta(days=10),
+        transaction_type=TransactionType.CASH_OUT,
+        amount=Decimal("400.00"),
+    ),
     build_event(
         "txn-a5",
         "acct-a",
