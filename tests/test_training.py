@@ -61,6 +61,8 @@ FIXTURE_TRANSACTIONS = [
         datetime(2026, 3, 20, 12, 0, tzinfo=UTC),
         ingested_at=datetime(2026, 4, 10, 12, 0, tzinfo=UTC),
     ),
+    build_event("txn-07", "acct-d", datetime(2026, 3, 15, 10, 0, tzinfo=UTC)),
+    build_event("txn-08", "acct-e", TRAINING_RUN_CUTOFF, ingested_at=TRAINING_RUN_CUTOFF),
 ]
 
 FIXTURE_LABELS = [
@@ -94,6 +96,16 @@ FIXTURE_LABELS = [
         is_fraud=True,
         label_available_at=datetime(2026, 3, 25, tzinfo=UTC),
     ),
+    FraudLabel(
+        transaction_id="txn-07",
+        is_fraud=False,
+        label_available_at=TRAINING_RUN_CUTOFF,
+    ),
+    FraudLabel(
+        transaction_id="txn-08",
+        is_fraud=False,
+        label_available_at=TRAINING_RUN_CUTOFF,
+    ),
 ]
 
 
@@ -118,7 +130,23 @@ def test_frame_contains_only_transactions_with_knowable_labels(
 ) -> None:
     rows = build_rows_by_transaction_id(landing_paths)
 
-    assert sorted(rows) == ["txn-01", "txn-02", "txn-04"]
+    assert sorted(rows) == ["txn-01", "txn-02", "txn-04", "txn-07", "txn-08"]
+
+
+def test_a_label_available_exactly_at_the_cutoff_is_included(
+    landing_paths: tuple[Path, Path],
+) -> None:
+    rows = build_rows_by_transaction_id(landing_paths)
+
+    assert "txn-07" in rows
+
+
+def test_a_transaction_at_exactly_the_cutoff_is_included(
+    landing_paths: tuple[Path, Path],
+) -> None:
+    rows = build_rows_by_transaction_id(landing_paths)
+
+    assert "txn-08" in rows
 
 
 def test_labels_match_their_transactions(landing_paths: tuple[Path, Path]) -> None:
@@ -162,8 +190,8 @@ def test_naive_label_join_yields_a_measurably_different_frame(
     leaky_ids = set(leaky.column("transaction_id").to_pylist())
     leaked_ids = leaky_ids - correct_ids
 
-    assert correct.num_rows == 3
-    assert leaky.num_rows == 4
+    assert correct.num_rows == 5
+    assert leaky.num_rows == 6
     assert leaked_ids == {"txn-03"}
 
     leaked_row = next(row for row in leaky.to_pylist() if row["transaction_id"] == "txn-03")
