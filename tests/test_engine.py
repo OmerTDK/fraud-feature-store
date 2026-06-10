@@ -198,3 +198,31 @@ def test_feature_request_rejects_empty_ids(empty_field: str) -> None:
 
     with pytest.raises(ValidationError):
         FeatureRequest(**parameters)  # type: ignore[arg-type]
+
+
+def test_total_amounts_match_hand_computed_values(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["total_amount_1h"] == Decimal("100.00")
+    assert rows["r1"]["total_amount_24h"] == Decimal("150.00")
+    assert rows["r1"]["total_amount_7d"] == Decimal("350.00")
+
+
+def test_total_amount_includes_late_event_only_on_the_naive_axis(transactions_path: Path) -> None:
+    request = [build_request("r1", "acct-a")]
+
+    knowable = compute_rows_by_request_id(transactions_path, request, AsOfAxis.INGESTED_AT)
+    naive = compute_rows_by_request_id(transactions_path, request, AsOfAxis.EVENT_TIME)
+
+    assert knowable["r1"]["total_amount_1h"] == Decimal("100.00")
+    assert naive["r1"]["total_amount_1h"] == Decimal("170.00")
+
+
+def test_total_amount_over_an_empty_window_is_zero(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-z")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["total_amount_24h"] == Decimal("0.00")

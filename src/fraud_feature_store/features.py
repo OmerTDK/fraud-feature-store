@@ -89,8 +89,25 @@ def _transaction_count_feature(
     )
 
 
+def _total_amount_feature(name: str, window: timedelta, window_label: str) -> FeatureDefinition:
+    return FeatureDefinition(
+        name=name,
+        window=window,
+        dtype="DECIMAL(18,2)",
+        aggregation_sql="coalesce(sum(events.amount) FILTER (WHERE {in_window}), 0)",
+        as_of_semantics=(
+            f"Total amount the account originated with event_time in "
+            f"(as_of - {window_label}, as_of], using only events knowable at as_of; "
+            f"an empty window totals 0.00 by the empty-sum convention."
+        ),
+    )
+
+
 FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _transaction_count_feature("txn_count_1h", timedelta(hours=1), "1 hour"),
     _transaction_count_feature("txn_count_24h", timedelta(hours=24), "24 hours"),
     _transaction_count_feature("txn_count_7d", timedelta(days=7), "7 days"),
+    _total_amount_feature("total_amount_1h", timedelta(hours=1), "1 hour"),
+    _total_amount_feature("total_amount_24h", timedelta(hours=24), "24 hours"),
+    _total_amount_feature("total_amount_7d", timedelta(days=7), "7 days"),
 )
