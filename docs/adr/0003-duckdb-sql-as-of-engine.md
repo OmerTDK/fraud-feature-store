@@ -44,10 +44,15 @@ visibility logic.
    predicate through a validated `{in_window}` placeholder (windows are over
    `event_time`; visibility is over the chosen axis — the two-axes distinction in code).
    A feature cannot opt out of visibility filtering because it never sees the join.
-3. **Labels have their own knowability gate.** The training builder joins labels only
-   where `label_available_at <= training_run_cutoff` and *excludes* immature
-   transactions rather than labeling them early. The deliberately broken
-   `build_leaky_training_set` differs in exactly one predicate, so the leakage delta is
+3. **The training builder bounds all three time axes at the cutoff.** A training row
+   must have been enumerable at training time, so transactions are bounded on both of
+   their axes — `event_time <= training_run_cutoff` *and* `ingested_at <=
+   training_run_cutoff`; a transaction the store had not yet ingested at the cutoff
+   cannot become a row even if its label claims earlier availability — and labels have
+   their own knowability gate: joined only where `label_available_at <=
+   training_run_cutoff`, with immature transactions *excluded* rather than labeled
+   early. The deliberately broken `build_leaky_training_set` shares the transaction
+   bounds and differs in exactly one predicate (the label gate), so the leakage delta is
    attributable and measurable (26,661 vs 30,032 rows at the demo cutoff; 3,371 leaked
    labels, 3 of them future fraud verdicts).
 

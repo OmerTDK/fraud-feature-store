@@ -24,6 +24,7 @@ FROM transactions
 INNER JOIN labels
     ON labels.transaction_id = transactions.transaction_id
 WHERE transactions.event_time <= $training_run_cutoff
+    AND transactions.ingested_at <= $training_run_cutoff
 {label_availability_filter}
 ORDER BY transactions.transaction_id
 """
@@ -38,18 +39,22 @@ def build_training_set(
 ) -> pa.Table:
     """Build the leakage-free training frame for one training run.
 
-    A transaction becomes a training row only when its fraud verdict was
-    knowable at the training-run cutoff (``label_available_at <= cutoff``);
-    immature transactions are excluded rather than labeled early. Features are
-    computed as of each transaction's ``event_time`` on the knowability axis,
-    so a row never sees its own transaction nor anything ingested after its
-    event time.
+    A transaction becomes a training row only when the store could have
+    enumerated it at the training-run cutoff (``event_time <= cutoff`` and
+    ``ingested_at <= cutoff``) and its fraud verdict was knowable then
+    (``label_available_at <= cutoff``); immature transactions are excluded
+    rather than labeled early. Features are computed as of each transaction's
+    ``event_time`` on the knowability axis: a row sees only events ingested by
+    its own event time, which excludes its own transaction whenever its
+    ingestion lag is positive (an event ingested at exactly its event time is
+    knowable, per the engine's inclusive visibility boundary).
 
     Args:
         transactions_path: Landing-zone transactions parquet file.
         labels_path: Landing-zone labels parquet file.
         training_run_cutoff: Timezone-aware wall-clock time of the training
-            run; both transactions and label availability are bounded by it.
+            run; transaction event time, transaction ingestion time, and label
+            availability are all bounded by it.
 
     Returns:
         One row per labeled transaction, ordered by ``transaction_id``.

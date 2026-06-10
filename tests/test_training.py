@@ -22,11 +22,12 @@ def build_event(
     event_time: datetime,
     transaction_type: TransactionType = TransactionType.PAYMENT,
     amount: Decimal = Decimal("10.00"),
+    ingested_at: datetime | None = None,
 ) -> TransactionEvent:
     return TransactionEvent(
         transaction_id=transaction_id,
         event_time=event_time,
-        ingested_at=event_time + INGESTION_LAG,
+        ingested_at=ingested_at if ingested_at is not None else event_time + INGESTION_LAG,
         transaction_type=transaction_type,
         amount=amount,
         origin_account_id=account_id,
@@ -54,6 +55,12 @@ FIXTURE_TRANSACTIONS = [
         "txn-04", "acct-b", datetime(2026, 3, 5, 9, 0, tzinfo=UTC), amount=Decimal("20.00")
     ),
     build_event("txn-05", "acct-a", datetime(2026, 4, 2, 8, 0, tzinfo=UTC)),
+    build_event(
+        "txn-06",
+        "acct-c",
+        datetime(2026, 3, 20, 12, 0, tzinfo=UTC),
+        ingested_at=datetime(2026, 4, 10, 12, 0, tzinfo=UTC),
+    ),
 ]
 
 FIXTURE_LABELS = [
@@ -81,6 +88,11 @@ FIXTURE_LABELS = [
         transaction_id="txn-05",
         is_fraud=False,
         label_available_at=datetime(2026, 4, 20, tzinfo=UTC),
+    ),
+    FraudLabel(
+        transaction_id="txn-06",
+        is_fraud=True,
+        label_available_at=datetime(2026, 3, 25, tzinfo=UTC),
     ),
 ]
 
@@ -183,6 +195,18 @@ def test_transactions_after_the_cutoff_never_enter_either_frame(
 
     assert "txn-05" not in correct.column("transaction_id").to_pylist()
     assert "txn-05" not in leaky.column("transaction_id").to_pylist()
+
+
+def test_a_transaction_not_yet_ingested_at_the_cutoff_never_enters_either_frame(
+    landing_paths: tuple[Path, Path],
+) -> None:
+    transactions_path, labels_path = landing_paths
+
+    correct = build_training_set(transactions_path, labels_path, TRAINING_RUN_CUTOFF)
+    leaky = build_leaky_training_set(transactions_path, labels_path, TRAINING_RUN_CUTOFF)
+
+    assert "txn-06" not in correct.column("transaction_id").to_pylist()
+    assert "txn-06" not in leaky.column("transaction_id").to_pylist()
 
 
 def test_rejects_naive_cutoff(landing_paths: tuple[Path, Path]) -> None:
