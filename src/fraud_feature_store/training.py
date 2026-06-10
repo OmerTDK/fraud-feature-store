@@ -115,11 +115,13 @@ def _query_labeled_transactions(
 ) -> pa.Table:
     availability_filter = LABEL_AVAILABILITY_FILTER if should_enforce_label_availability else ""
     query = LABELED_TRANSACTIONS_QUERY.format(label_availability_filter=availability_filter)
-    connection = duckdb.connect()
-    connection.execute(SET_SESSION_TIMEZONE_UTC)
-    connection.read_parquet(str(transactions_path)).create_view("transactions")
-    connection.read_parquet(str(labels_path)).create_view("labels")
-    return connection.execute(query, {"training_run_cutoff": training_run_cutoff}).to_arrow_table()
+    with duckdb.connect() as connection:
+        connection.execute(SET_SESSION_TIMEZONE_UTC)
+        connection.read_parquet(str(transactions_path)).create_view("transactions")
+        connection.read_parquet(str(labels_path)).create_view("labels")
+        return connection.execute(
+            query, {"training_run_cutoff": training_run_cutoff}
+        ).to_arrow_table()
 
 
 def _build_feature_requests(labeled_transactions: pa.Table) -> list[FeatureRequest]:

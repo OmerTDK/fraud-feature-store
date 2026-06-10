@@ -91,11 +91,11 @@ def compute_features_as_of(
     _validate_request_ids_unique(requests)
     request_rows = [request.model_dump() for request in requests]
     request_table = pa.Table.from_pylist(request_rows, schema=REQUEST_SCHEMA)
-    connection = duckdb.connect()
-    connection.execute(SET_SESSION_TIMEZONE_UTC)
-    connection.register("feature_requests", request_table)
-    connection.read_parquet(str(transactions_path)).create_view("events")
-    return connection.execute(_build_feature_query(as_of_axis, features)).to_arrow_table()
+    with duckdb.connect() as connection:
+        connection.execute(SET_SESSION_TIMEZONE_UTC)
+        connection.register("feature_requests", request_table)
+        connection.read_parquet(str(transactions_path)).create_view("events")
+        return connection.execute(_build_feature_query(as_of_axis, features)).to_arrow_table()
 
 
 def _validate_request_ids_unique(requests: Sequence[FeatureRequest]) -> None:
