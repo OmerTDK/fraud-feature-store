@@ -1,0 +1,200 @@
+"""Tests for the offline as-of feature engine."""
+
+import inspect
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
+from fraud_feature_store.events import TransactionEvent, TransactionType
+from fraud_feature_store.landing import write_transactions_parquet
+
+AS_OF = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
+INGESTION_LAG = timedelta(seconds=10)
+
+
+def build_event(
+    transaction_id: str,
+    account_id: str,
+    event_time: datetime,
+    ingested_at: datetime | None = None,
+    **overrides: object,
+) -> TransactionEvent:
+    parameters: dict[str, object] = {
+        "transaction_id": transaction_id,
+        "event_time": event_time,
+        "ingested_at": ingested_at if ingested_at is not None else event_time + INGESTION_LAG,
+        "transaction_type": TransactionType.PAYMENT,
+        "amount": Decimal("10.00"),
+        "origin_account_id": account_id,
+        "destination_account_id": "merchant-0001",
+        "origin_balance_before": Decimal("0.00"),
+        "origin_balance_after": Decimal("0.00"),
+        "destination_balance_before": Decimal("0.00"),
+        "destination_balance_after": Decimal("0.00"),
+    }
+    parameters.update(overrides)
+    return TransactionEvent(**parameters)
+
+
+FIXTURE_EVENTS = [
+    build_event(
+        "txn-a1",
+        "acct-a",
+        AS_OF - timedelta(minutes=30),
+        transaction_type=TransactionType.CASH_OUT,
+        amount=Decimal("100.00"),
+    ),
+    build_event("txn-a2", "acct-a", AS_OF - timedelta(hours=2), amount=Decimal("50.00")),
+    build_event(
+        "txn-a3",
+        "acct-a",
+        AS_OF - timedelta(days=3),
+        transaction_type=TransactionType.TRANSFER,
+        amount=Decimal("200.00"),
+        destination_account_id="acct-x",
+    ),
+    build_event("txn-a4", "acct-a", AS_OF - timedelta(days=10), amount=Decimal("400.00")),
+    build_event(
+        "txn-a5",
+        "acct-a",
+        AS_OF - timedelta(minutes=5),
+        ingested_at=AS_OF + timedelta(minutes=25),
+        amount=Decimal("70.00"),
+    ),
+    build_event("txn-b1", "acct-b", AS_OF - timedelta(hours=1)),
+    build_event("txn-c1", "acct-c", AS_OF - timedelta(minutes=10), ingested_at=AS_OF),
+]
+
+
+@pytest.fixture(scope="module")
+def transactions_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("landing") / "transactions.parquet"
+    write_transactions_parquet(FIXTURE_EVENTS, path)
+    return path
+
+
+def compute_rows_by_request_id(
+    transactions_path: Path,
+    requests: list[FeatureRequest],
+    as_of_axis: AsOfAxis,
+) -> dict[str, dict[str, Any]]:
+    frame = compute_features_as_of(transactions_path, requests, as_of_axis)
+    return {row["request_id"]: row for row in frame.to_pylist()}
+
+
+def build_request(request_id: str, account_id: str, as_of: datetime = AS_OF) -> FeatureRequest:
+    return FeatureRequest(request_id=request_id, account_id=account_id, as_of=as_of)
+
+
+def test_transaction_counts_match_hand_computed_values(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["txn_count_1h"] == 1
+    assert rows["r1"]["txn_count_24h"] == 2
+    assert rows["r1"]["txn_count_7d"] == 3
+
+
+def test_window_lower_bound_is_exclusive(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-b")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["txn_count_1h"] == 0
+    assert rows["r1"]["txn_count_24h"] == 1
+
+
+def test_event_ingested_exactly_at_as_of_is_knowable(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-c")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["txn_count_1h"] == 1
+
+
+def test_late_ingested_event_is_excluded_on_the_knowability_axis(transactions_path: Path) -> None:
+    request = [build_request("r1", "acct-a")]
+
+    knowable = compute_rows_by_request_id(transactions_path, request, AsOfAxis.INGESTED_AT)
+    naive = compute_rows_by_request_id(transactions_path, request, AsOfAxis.EVENT_TIME)
+
+    assert knowable["r1"]["txn_count_1h"] == 1
+    assert naive["r1"]["txn_count_1h"] == 2
+    assert knowable["r1"]["txn_count_7d"] == 3
+    assert naive["r1"]["txn_count_7d"] == 4
+
+
+def test_unknown_account_yields_zero_counts(transactions_path: Path) -> None:
+    rows = compute_rows_by_request_id(
+        transactions_path, [build_request("r1", "acct-z")], AsOfAxis.INGESTED_AT
+    )
+
+    assert rows["r1"]["txn_count_1h"] == 0
+    assert rows["r1"]["txn_count_24h"] == 0
+    assert rows["r1"]["txn_count_7d"] == 0
+
+
+def test_output_is_ordered_by_request_id(transactions_path: Path) -> None:
+    requests = [
+        build_request("r2", "acct-b"),
+        build_request("r1", "acct-a"),
+        build_request("r3", "acct-z"),
+    ]
+
+    frame = compute_features_as_of(transactions_path, requests, AsOfAxis.INGESTED_AT)
+
+    assert frame.column("request_id").to_pylist() == ["r1", "r2", "r3"]
+    assert frame.column("account_id").to_pylist() == ["acct-a", "acct-b", "acct-z"]
+
+
+def test_empty_request_list_yields_empty_frame_with_full_schema(transactions_path: Path) -> None:
+    frame = compute_features_as_of(transactions_path, [], AsOfAxis.INGESTED_AT)
+
+    assert frame.num_rows == 0
+    assert "txn_count_1h" in frame.column_names
+
+
+def test_duplicate_request_ids_are_rejected(transactions_path: Path) -> None:
+    requests = [build_request("r1", "acct-a"), build_request("r1", "acct-b")]
+
+    with pytest.raises(ValueError, match="request_id"):
+        compute_features_as_of(transactions_path, requests, AsOfAxis.INGESTED_AT)
+
+
+def test_as_of_axis_must_be_chosen_explicitly() -> None:
+    signature = inspect.signature(compute_features_as_of)
+
+    assert signature.parameters["as_of_axis"].default is inspect.Parameter.empty
+
+
+def test_feature_request_rejects_naive_as_of() -> None:
+    with pytest.raises(ValidationError):
+        FeatureRequest(request_id="r1", account_id="acct-a", as_of=datetime(2026, 3, 1))
+
+
+def test_feature_request_normalizes_as_of_to_utc() -> None:
+    berlin_offset = timezone(timedelta(hours=1))
+
+    request = FeatureRequest(
+        request_id="r1",
+        account_id="acct-a",
+        as_of=datetime(2026, 3, 1, 13, 0, 0, tzinfo=berlin_offset),
+    )
+
+    assert request.as_of == AS_OF
+    assert request.as_of.tzinfo == UTC
+
+
+@pytest.mark.parametrize("empty_field", ["request_id", "account_id"])
+def test_feature_request_rejects_empty_ids(empty_field: str) -> None:
+    parameters = {"request_id": "r1", "account_id": "acct-a", "as_of": AS_OF}
+    parameters[empty_field] = ""
+
+    with pytest.raises(ValidationError):
+        FeatureRequest(**parameters)  # type: ignore[arg-type]
