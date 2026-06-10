@@ -12,6 +12,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, field_validator
 from fraud_feature_store.events import NonEmptyId
 from fraud_feature_store.features import FEATURE_REGISTRY, FeatureDefinition
 
+# DuckDB renders TIMESTAMPTZ in the session timezone, which defaults to the
+# host timezone; pinning it keeps the output schema host-independent.
+SET_SESSION_TIMEZONE_UTC = "SET TimeZone = 'UTC'"
+
 REQUEST_SCHEMA = pa.schema(
     [
         ("request_id", pa.string()),
@@ -88,6 +92,7 @@ def compute_features_as_of(
     request_rows = [request.model_dump() for request in requests]
     request_table = pa.Table.from_pylist(request_rows, schema=REQUEST_SCHEMA)
     connection = duckdb.connect()
+    connection.execute(SET_SESSION_TIMEZONE_UTC)
     connection.register("feature_requests", request_table)
     connection.read_parquet(str(transactions_path)).create_view("events")
     return connection.execute(_build_feature_query(as_of_axis, features)).to_arrow_table()

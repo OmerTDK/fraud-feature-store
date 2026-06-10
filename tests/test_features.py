@@ -104,3 +104,19 @@ def test_windowed_registry_features_reference_the_window_placeholder() -> None:
     for feature in FEATURE_REGISTRY:
         if feature.window is not None:
             assert WINDOW_PREDICATE_PLACEHOLDER in feature.aggregation_sql, feature.name
+
+
+def test_registry_pins_the_phase_2_feature_set() -> None:
+    names = [feature.name for feature in FEATURE_REGISTRY]
+
+    assert names == [
+        "txn_count_1h",
+        "txn_count_24h",
+        "txn_count_7d",
+        "total_amount_1h",
+        "total_amount_24h",
+        "total_amount_7d",
+        "cash_out_share_24h",
+        "seconds_since_last_transaction",
+        "balance_volatility_24h",
+    ]

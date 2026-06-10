@@ -323,3 +323,35 @@ def test_balance_volatility_is_null_when_window_is_empty(transactions_path: Path
     )
 
     assert rows["r1"]["balance_volatility_24h"] is None
+
+
+def test_engine_is_deterministic_across_runs(transactions_path: Path) -> None:
+    requests = [build_request("r1", "acct-a"), build_request("r2", "acct-b")]
+
+    first_frame = compute_features_as_of(transactions_path, requests, AsOfAxis.INGESTED_AT)
+    second_frame = compute_features_as_of(transactions_path, requests, AsOfAxis.INGESTED_AT)
+
+    assert first_frame.equals(second_frame)
+
+
+def test_output_schema_is_pinned(transactions_path: Path) -> None:
+    frame = compute_features_as_of(
+        transactions_path, [build_request("r1", "acct-a")], AsOfAxis.INGESTED_AT
+    )
+
+    schema_by_name = {field.name: str(field.type) for field in frame.schema}
+
+    assert schema_by_name == {
+        "request_id": "string",
+        "account_id": "string",
+        "as_of": "timestamp[us, tz=UTC]",
+        "txn_count_1h": "int64",
+        "txn_count_24h": "int64",
+        "txn_count_7d": "int64",
+        "total_amount_1h": "decimal128(18, 2)",
+        "total_amount_24h": "decimal128(18, 2)",
+        "total_amount_7d": "decimal128(18, 2)",
+        "cash_out_share_24h": "double",
+        "seconds_since_last_transaction": "double",
+        "balance_volatility_24h": "double",
+    }
