@@ -1,0 +1,96 @@
+"""Typed registry of account-level features — defined once, windows and semantics explicit."""
+
+from datetime import timedelta
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+WINDOW_PREDICATE_PLACEHOLDER = "{in_window}"
+AS_OF_PLACEHOLDER = "{as_of}"
+
+ALLOWED_OUTPUT_DTYPES = frozenset({"BIGINT", "DOUBLE", "DECIMAL(18,2)"})
+
+SNAKE_CASE_PATTERN = r"^[a-z][a-z0-9_]*$"
+
+
+class FeatureDefinition(BaseModel):
+    """One account-level feature over the transaction stream.
+
+    The definition is the single source of truth both serving paths consume:
+
+    - ``name`` — output column name, snake_case.
+    - ``window`` — trailing window over the ``event_time`` axis, or ``None``
+      for features defined over the full knowable history.
+    - ``dtype`` — DuckDB type the output column is cast to; the offline frame
+      pins its schema against it.
+    - ``aggregation_sql`` — DuckDB aggregate expression over ``events`` rows.
+      Windowed features must reference the ``{in_window}`` placeholder so the
+      window predicate is injected by the engine, never hand-copied per
+      feature; windowless features may reference ``{as_of}`` instead.
+    - ``as_of_semantics`` — a human-readable statement of what "the value as
+      of T" means for this feature, including the knowability contract. Every
+      feature must state it explicitly; correctness reviews read this field.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(pattern=SNAKE_CASE_PATTERN)
+    window: timedelta | None
+    dtype: str
+    aggregation_sql: str = Field(min_length=1)
+    as_of_semantics: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_window_is_positive(self) -> Self:
+        """Reject zero or negative windows; a trailing window must have extent."""
+        if self.window is not None and self.window <= timedelta(0):
+            raise ValueError(f"window must be positive, got {self.window}")
+        return self
+
+    @model_validator(mode="after")
+    def validate_window_placeholder_consistency(self) -> Self:
+        """Tie the window declaration to its use inside the aggregation SQL."""
+        has_placeholder = WINDOW_PREDICATE_PLACEHOLDER in self.aggregation_sql
+        if self.window is not None and not has_placeholder:
+            raise ValueError(
+                f"windowed feature {self.name!r} must reference {WINDOW_PREDICATE_PLACEHOLDER} "
+                "in aggregation_sql"
+            )
+        if self.window is None and has_placeholder:
+            raise ValueError(
+                f"windowless feature {self.name!r} must not reference "
+                f"{WINDOW_PREDICATE_PLACEHOLDER} in aggregation_sql"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_dtype_is_allowed(self) -> Self:
+        """Restrict output dtypes to the set the offline schema pin understands."""
+        if self.dtype not in ALLOWED_OUTPUT_DTYPES:
+            raise ValueError(
+                f"dtype {self.dtype!r} is not allowed; expected one of "
+                f"{sorted(ALLOWED_OUTPUT_DTYPES)}"
+            )
+        return self
+
+
+def _transaction_count_feature(
+    name: str, window: timedelta, window_label: str
+) -> FeatureDefinition:
+    return FeatureDefinition(
+        name=name,
+        window=window,
+        dtype="BIGINT",
+        aggregation_sql="count(events.transaction_id) FILTER (WHERE {in_window})",
+        as_of_semantics=(
+            f"Number of transactions the account originated with event_time in "
+            f"(as_of - {window_label}, as_of], using only events knowable at as_of."
+        ),
+    )
+
+
+FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
+    _transaction_count_feature("txn_count_1h", timedelta(hours=1), "1 hour"),
+    _transaction_count_feature("txn_count_24h", timedelta(hours=24), "24 hours"),
+    _transaction_count_feature("txn_count_7d", timedelta(days=7), "7 days"),
+)
