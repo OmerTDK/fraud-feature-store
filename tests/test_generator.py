@@ -174,6 +174,48 @@ def test_balance_arithmetic_consistent(stream: GeneratedStream) -> None:
             assert_outflow_balance_arithmetic(transaction)
 
 
+def customer_destination_transactions(stream: GeneratedStream) -> list[TransactionEvent]:
+    return [
+        transaction
+        for transaction in stream.transactions
+        if not is_merchant(transaction.destination_account_id)
+    ]
+
+
+def test_destination_credited_exactly_when_money_moves(stream: GeneratedStream) -> None:
+    transactions = customer_destination_transactions(stream)
+    moved_transactions = [
+        transaction
+        for transaction in transactions
+        if transaction.origin_balance_after
+        == transaction.origin_balance_before - transaction.amount
+    ]
+    blocked_transactions = [
+        transaction
+        for transaction in transactions
+        if transaction.origin_balance_after == transaction.origin_balance_before
+    ]
+
+    assert moved_transactions
+    assert blocked_transactions
+    assert len(moved_transactions) + len(blocked_transactions) == len(transactions)
+    for transaction in moved_transactions:
+        expected_destination_after = transaction.destination_balance_before + transaction.amount
+        assert transaction.destination_balance_after == expected_destination_after
+    for transaction in blocked_transactions:
+        assert transaction.destination_balance_after == transaction.destination_balance_before
+
+
+def test_every_destination_credit_matches_the_origin_debit(stream: GeneratedStream) -> None:
+    for transaction in customer_destination_transactions(stream):
+        origin_debit = transaction.origin_balance_before - transaction.origin_balance_after
+        destination_credit = (
+            transaction.destination_balance_after - transaction.destination_balance_before
+        )
+
+        assert destination_credit == origin_debit
+
+
 def test_merchant_destinations_report_zero_balances(stream: GeneratedStream) -> None:
     merchant_destination_transactions = [
         transaction
