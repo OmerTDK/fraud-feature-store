@@ -11,3 +11,4 @@ logs/
 *.duckdb
 data/local/
 data/landing/
+data/training/
