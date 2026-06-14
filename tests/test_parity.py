@@ -262,6 +262,27 @@ class TestOnlineOfflineParity:
         assert offline["txn_count_1h"] == 1
         assert online["txn_count_1h"] == 1
 
+    def test_exclusive_window_boundary_excludes_event_at_exactly_one_hour(
+        self,
+        transactions_path: Path,
+        online_store_path: Path,
+    ) -> None:
+        """txn-b1 is at exactly PARITY_AS_OF - 1h; the lower bound is exclusive so it must
+        be excluded from the 1h window but included in the 24h window.
+
+        This pins the > vs >= boundary semantics independently of whether both paths agree —
+        a symmetric change to >= on both paths would fail this test.
+        """
+        offline = _offline_feature_vector(transactions_path, "acct-b", PARITY_AS_OF)
+        online = _online_feature_vector(online_store_path, "acct-b")
+
+        # At exactly as_of - 1h the event is excluded (exclusive lower bound).
+        assert offline["txn_count_1h"] == 0
+        assert online["txn_count_1h"] == 0
+        # Within the 24h window the event is included.
+        assert offline["txn_count_24h"] == 1
+        assert online["txn_count_24h"] == 1
+
 
 class TestParityHarnessKillVerification:
     """The parity harness must catch a materialization divergence.
