@@ -435,4 +435,6 @@ def test_output_schema_is_pinned(transactions_path: Path) -> None:
         "cash_out_share_24h": "double",
         "seconds_since_last_transaction": "double",
         "balance_volatility_24h": "double",
+        "distinct_destinations_24h": "int64",
+        "is_first_transaction": "int64",
     }
