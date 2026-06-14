@@ -2,7 +2,7 @@
 
 Point-in-time-correct fraud feature store with provable online/offline parity — and a quantified demonstration of what goes wrong when those properties are missing.
 
-> Status: Phase 5 complete — skew demonstration, fraud score consumer, and full definition-of-done reached.
+> Status: Phase 5 + hardening complete — property-based parity, injection guard, 11-feature registry, observability module, bulk INSERT materialization.
 
 ## What this is
 
@@ -18,9 +18,12 @@ The headline artifact is not a fraud model. It is the **parity tests and skew de
 ```
                     ┌─────────────────────────────────────────┐
                     │           FEATURE_REGISTRY              │
-                    │  9 features × (name, window, dtype,     │
-                    │   aggregation_sql, as_of_semantics)     │
+                    │  11 features × (name, window, dtype,    │
+                    │   aggregation_sql, as_of_semantics,     │
+                    │   min_value?, max_value?)               │
                     │  Single source of truth for both paths  │
+                    │  Injection guard: SELECT/FROM/JOIN/     │
+                    │  UNION rejected at definition time      │
                     └──────────────┬──────────────────────────┘
                                    │
             ┌──────────────────────┴─────────────────────────┐
@@ -37,33 +40,50 @@ The headline artifact is not a fraud model. It is the **parity tests and skew de
 │    requests,        │                         │  )                     │
 │    AsOfAxis.        │                         │    → keyed DuckDB      │
 │    INGESTED_AT      │                         │      table (509 accts) │
-│  )                  │                         │      ~750ms            │
+│  )                  │                         │      ~65ms             │
 │                     │                         │                        │
 │  → one row per      │                         │  lookup(               │
 │    (account, as_of) │                         │    account_id,         │
 │  → arbitrary        │                         │    store_path          │
 │    historical        │                         │  )                     │
 │    timestamps        │                         │    → primary-key read  │
-│    ~1s               │                         │    ~3.3ms              │
+│    ~1s               │                         │    p50 ~3.1ms          │
 └──────────┬──────────┘                         └────────────┬───────────┘
            │                                                  │
            └──────────────────┬───────────────────────────────┘
                               │
                   ┌───────────▼──────────────┐
-                  │   PARITY HARNESS         │
-                  │   test_parity.py         │
-                  │                          │
-                  │  For 4 fixed             │
-                  │  (entity, timestamp)     │
-                  │  pairs:                  │
-                  │    offline == online      │
-                  │  value-for-value,         │
-                  │  exact Decimal equality  │
-                  │                          │
-                  │  Kill-verified: 2 mutant │
-                  │  tests confirm harness   │
-                  │  catches drift           │
-                  └──────────────────────────┘
+                  ┌───────────────────────────┐
+                  │   PARITY HARNESS          │
+                  │   test_parity.py          │
+                  │                           │
+                  │  4 fixed probes:          │
+                  │    offline == online       │
+                  │    value-for-value,        │
+                  │    exact equality         │
+                  │  + absolute-value pins    │
+                  │    for ALL 11 features    │
+                  │    on acct-a, -b, -c      │
+                  │                           │
+                  │  Kill-verified: 2 mutant  │
+                  │  tests confirm harness    │
+                  │  catches drift            │
+                  └───────────────────────────┘
+
+                  ┌───────────────────────────┐
+                  │   PROPERTY-BASED PARITY   │
+                  │   test_parity_properties  │
+                  │                           │
+                  │  hypothesis draws:        │
+                  │    1–15 events ×          │
+                  │    3-account pool ×       │
+                  │    random lags/amounts    │
+                  │  For each draw:           │
+                  │    offline == online for  │
+                  │    ALL accounts           │
+                  │    ALL 11 features        │
+                  │  40 examples / CI run     │
+                  └───────────────────────────┘
 
                   ┌───────────────────────────┐
                   │   SKEW DEMONSTRATION      │
@@ -108,15 +128,17 @@ This repo builds a feature store that makes both failures testable. The offline 
 | Leaked rows in naive label join | 3,371 |
 | Of which: future fraud verdicts | 3 |
 | Accounts in online store | 509 |
-| Online store materialization time (509 accounts, 30k events) | ~750ms |
-| Online lookup latency (single account, keyed read) | ~3.3ms |
+| Online store materialization time (509 accounts, 30k events) | ~65ms (bulk Arrow INSERT; was ~750ms) |
+| Online lookup latency p50 (single account, keyed read) | ~3.1ms |
+| Online lookup latency p95 (500 random calls, seed-42 store) | ~3.8ms |
 | Accounts with online-path skew at sim+10min | 2 / 509 (0.4%) |
 | Skew type | txn_count_24h: 0 (correct) vs 1 (naive EVENT_TIME) |
-| Full test suite | 226 tests in ~16s |
-| Feature registry size | 9 features |
-| Feature dtypes | 3× BIGINT, 3× DECIMAL(18,2), 3× DOUBLE |
+| Full test suite | 243 tests in ~4s |
+| Feature registry size | 11 features |
+| Feature dtypes | 5× BIGINT, 3× DECIMAL(18,2), 3× DOUBLE |
 | Kill-verified parity mutant tests | 2 |
 | Kill-verified skew mutant test | 1 |
+| Property-based parity examples (hypothesis) | 40 drawn input spaces per CI run |
 
 All runtimes measured on an Apple M-series machine; CI (Linux x86) will be somewhat slower.
 
@@ -142,7 +164,7 @@ make build-training-set
 
 # Run the full CI suite (lint + tests)
 make ci
-# → 226 tests pass
+# → 243 tests pass
 ```
 
 ### Fraud score demo: both paths, side by side
@@ -228,7 +250,7 @@ for d in skew.per_account_divergences:
 Append-only stream of 30,032 synthetic payment transactions (account, merchant, amount, type, timestamp) generated from a fixed seed. Two timestamps per event: `event_time` (when it happened) and `ingested_at` (when the store learned of it, 5–1,800 seconds later). Fraud labels are a separate stream: `label_available_at = event_time + delay`, median 14 days. Written to `data/landing/` as parquet.
 
 **Feature registry** (`fraud_feature_store.features`).
-9 account-level features defined once in `FEATURE_REGISTRY`: rolling transaction counts (1h, 24h, 7d), rolling amounts (1h, 24h, 7d), CASH_OUT share (24h), seconds-since-last-transaction (full history), and balance volatility (24h). Each definition carries its name, window, output dtype, DuckDB aggregation SQL, and an explicit `as_of_semantics` statement.
+11 account-level features defined once in `FEATURE_REGISTRY`: rolling transaction counts (1h, 24h, 7d), rolling amounts (1h, 24h, 7d), CASH_OUT share (24h), seconds-since-last-transaction (full history), balance volatility (24h), distinct destination count (24h, cross-entity), and first-transaction indicator (full history). Each definition carries its name, window, output dtype, DuckDB aggregation SQL, an explicit `as_of_semantics` statement, and optional declared value range for health reporting. An injection guard (`validate_aggregation_sql_no_subquery`) rejects any `aggregation_sql` containing SELECT/FROM/JOIN/UNION at word boundaries at definition time, preventing subqueries that would bypass the engine's visibility JOIN.
 
 **Offline path** (`fraud_feature_store.engine`).
 One generated DuckDB SQL query per batch of requests. Requests LEFT JOIN events on `origin_account_id` and the visibility predicate. `as_of_axis` is a mandatory argument with no default — a default would silently decide the single question point-in-time correctness hinges on.
@@ -240,7 +262,13 @@ Assembles a leakage-free training frame: three axes bounded at the cutoff (`even
 Materializes current feature values for every account into a keyed DuckDB table. The lookup is a primary-key read that does not touch the parquet. The structural difference from the offline path (pre-computed snapshot vs. on-demand join) is what makes parity a real, verifiable property.
 
 **Parity harness** (`tests/test_parity.py`).
-24 tests asserting exact equality for 4 fixed `(account, timestamp)` pairs across both paths. Two kill-verification tests confirm the harness catches drift.
+Tests asserting exact equality for 4 fixed `(account, timestamp)` pairs across both paths, plus absolute-value pins for ALL 11 features on acct-a, acct-b, and acct-c. Two kill-verification tests confirm the harness catches drift. Absolute-value pins catch symmetric bugs (same wrong value on both paths) that the symmetric parity tests would miss.
+
+**Property-based parity** (`tests/test_parity_properties.py`).
+A hypothesis test drawing random event lists (1–15 events, 3-account pool, random lag/amount/type) and asserting offline == online for every drawn account and every feature. Converts "parity at 4 fixed probes" into "parity as an unfalsified property over 40 drawn input spaces per CI run".
+
+**Observability** (`fraud_feature_store.health`).
+`build_health_report(store_path)` scans the materialized online store and returns a `FeatureHealthReport`: `materialized_at`, `account_count`, and one `FeatureStatRow` per registry feature carrying `null_count`, `null_rate`, `min_value`, `max_value`, and a `has_range_violation` flag derived from the feature's declared value range.
 
 **Skew demonstration** (`fraud_feature_store.skew_demo`).
 `measure_label_leakage`: compares the correct and leaky training builders, returns a typed `LabelLeakageSummary` with exact row counts.
@@ -258,6 +286,7 @@ See [docs/adr/](docs/adr/) — each major decision documented with its trade-off
 - [ADR-0003](docs/adr/0003-duckdb-sql-as-of-engine.md) — DuckDB SQL as-of engine with mandatory knowability axis: one generated query per batch, axis choice with no default, three-axis label bounding.
 - [ADR-0004](docs/adr/0004-online-store-materialized-snapshot.md) — online store as a materialized keyed snapshot: the serving form that makes parity a real, verifiable, non-trivial property.
 - [ADR-0005](docs/adr/0005-skew-demonstration-and-hardest-decision.md) — skew demonstration design and the hardest decision: why the `as_of_axis` parameter has no default.
+- [ADR-0006](docs/adr/0006-hardening-parity-proof.md) — hardening the parity proof: property-based parity, injection guard, novelty features, observability, and bulk INSERT materialization.
 
 ## The hardest decision
 
