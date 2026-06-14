@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test ci generate build-training-set skew-demo score docker-build docker-test
+.PHONY: help install lint test ci generate build-training-set skew-demo score docs docker-build docker-test
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z][a-zA-Z0-9_-]*:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-22s %s\n", $$1, $$2}'
@@ -38,6 +38,9 @@ from pathlib import Path; from datetime import datetime, UTC; \
 from fraud_feature_store.online_store import materialize; \
 materialize(Path('data/landing/transactions.parquet'), Path('data/online_store.duckdb'), as_of=datetime(2026, 1, 30, 20, tzinfo=UTC))"
 	uv run fraud-score --account acct-00418 --transactions data/landing/transactions.parquet --store data/online_store.duckdb --as-of 2026-01-30T20:00:00+00:00
+
+docs: ## Generate API docs into docs/api/ (published to GitHub Pages via workflow)
+	uv run pdoc fraud_feature_store --output-dir docs/api
 
 docker-build: ## Build the project image
 	docker build -t fraud-feature-store .
