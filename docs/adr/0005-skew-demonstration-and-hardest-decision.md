@@ -165,10 +165,12 @@ the project exists to prove.
 - The six seed-42 regression tests in `TestSeed42RegressionPins` will fail
   if the generator's ingestion lag behaviour changes or if the axis logic is
   altered, making the demonstration rot-resistant.
-- The kill-verification test (`test_naive_event_time_store_diverges_from_correct_for_late_account`)
-  confirms that the divergence is a real property: mutating `AsOfAxis.INGESTED_AT`
-  to `AsOfAxis.EVENT_TIME` in `measure_online_skew` causes `skewed_account_count`
-  to drop from 1 to 0, failing the assertion.
+- The kill-verification test (`test_measure_online_skew_detects_late_arriving_event_divergence`
+  in `TestSkewKillVerification`) calls `measure_online_skew` directly and asserts
+  `skewed_account_count == 1`.  Mutating `AsOfAxis.INGESTED_AT` to `AsOfAxis.EVENT_TIME`
+  in the `correct_vectors` call inside `measure_online_skew` causes both paths to use
+  `EVENT_TIME`, so `acct-late` no longer diverges and `skewed_account_count` drops to 0,
+  failing the assertion.
 - The grain of `OnlineSkewSummary.per_account_divergences`: one entry per
   account where the two axes disagree, with both correct and naive values for
   every feature in FEATURE_REGISTRY.  Accounts with no late-arriving events

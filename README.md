@@ -240,11 +240,11 @@ Assembles a leakage-free training frame: three axes bounded at the cutoff (`even
 Materializes current feature values for every account into a keyed DuckDB table. The lookup is a primary-key read that does not touch the parquet. The structural difference from the offline path (pre-computed snapshot vs. on-demand join) is what makes parity a real, verifiable property.
 
 **Parity harness** (`tests/test_parity.py`).
-17 tests asserting exact equality for 4 fixed `(account, timestamp)` pairs across both paths. Two kill-verification tests confirm the harness catches drift.
+24 tests asserting exact equality for 4 fixed `(account, timestamp)` pairs across both paths. Two kill-verification tests confirm the harness catches drift.
 
 **Skew demonstration** (`fraud_feature_store.skew_demo`).
 `measure_label_leakage`: compares the correct and leaky training builders, returns a typed `LabelLeakageSummary` with exact row counts.
-`measure_online_skew`: runs both `INGESTED_AT` and `EVENT_TIME` axis computations for all accounts, returns a typed `OnlineSkewSummary` with per-account divergence records. Kill-verified: mutating the axis in `measure_online_skew` causes the skew count to drop from 1 to 0, failing the assertion.
+`measure_online_skew`: runs both `INGESTED_AT` and `EVENT_TIME` axis computations for all accounts, returns a typed `OnlineSkewSummary` with per-account divergence records. Kill-verified: the kill-verification test calls `measure_online_skew` directly and asserts `skewed_account_count == 1`; swapping `AsOfAxis.INGESTED_AT` to `AsOfAxis.EVENT_TIME` in the correct path causes both paths to agree and drops the count to 0, failing the assertion.
 
 **Fraud score consumer** (`fraud_feature_store.fraud_score`).
 Thin CLI exercising both paths end to end for a single account: online lookup + offline engine at the same timestamp, side-by-side comparison, parity flag, and a heuristic rule-based score (not a trained model).
