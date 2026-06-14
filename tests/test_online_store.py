@@ -3,11 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
-
 import pytest
 
-from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
 from fraud_feature_store.events import TransactionEvent, TransactionType
 from fraud_feature_store.landing import write_transactions_parquet
 from fraud_feature_store.online_store import (
@@ -315,17 +312,3 @@ class TestOnlineStoreModule:
         assert "balance_volatility_24h" in schema
 
 
-def _compute_offline_features(
-    transactions_path: Path, account_id: str, as_of: datetime
-) -> dict[str, Any]:
-    """Helper: compute the same features via the offline engine for a single account."""
-    request = FeatureRequest(
-        request_id="probe",
-        account_id=account_id,
-        as_of=as_of,
-    )
-    frame = compute_features_as_of(transactions_path, [request], AsOfAxis.INGESTED_AT)
-    rows = frame.to_pylist()
-    assert len(rows) == 1
-    row = rows[0]
-    return {k: v for k, v in row.items() if k not in ("request_id",)}
