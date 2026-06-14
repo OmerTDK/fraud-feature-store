@@ -133,12 +133,12 @@ This repo builds a feature store that makes both failures testable. The offline 
 | Online lookup latency p95 (500 random calls, seed-42 store) | ~3.8ms |
 | Accounts with online-path skew at sim+10min | 2 / 509 (0.4%) |
 | Skew type | txn_count_24h: 0 (correct) vs 1 (naive EVENT_TIME) |
-| Full test suite | 243 tests in ~4s |
+| Full test suite | 243 pass, 6 skip (249 collected; run `make generate` for seed-42 regression pins) in ~4s |
 | Feature registry size | 11 features |
 | Feature dtypes | 5× BIGINT, 3× DECIMAL(18,2), 3× DOUBLE |
 | Kill-verified parity mutant tests | 2 |
 | Kill-verified skew mutant test | 1 |
-| Property-based parity examples (hypothesis) | 40 drawn input spaces per CI run |
+| Property-based parity examples (hypothesis) | 40 drawn (events × as_of × timing) per CI run |
 
 All runtimes measured on an Apple M-series machine; CI (Linux x86) will be somewhat slower.
 
@@ -164,7 +164,7 @@ make build-training-set
 
 # Run the full CI suite (lint + tests)
 make ci
-# → 243 tests pass
+# → 243 passed, 6 skipped (seed-42 regression pins skip without make generate)
 ```
 
 ### Fraud score demo: both paths, side by side

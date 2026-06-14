@@ -44,12 +44,11 @@ def _make_event(
 
 @pytest.fixture()
 def store_with_data(tmp_path: Path) -> tuple[Path, Path, datetime]:
-    """A small online store with 3 accounts and predictable feature values."""
+    """A small online store with 2 accounts and predictable feature values."""
     events = [
         _make_event("t1", "acct-1", AS_OF - timedelta(hours=2)),
         _make_event("t2", "acct-1", AS_OF - timedelta(minutes=30)),
         _make_event("t3", "acct-2", AS_OF - timedelta(hours=1, seconds=1)),
-        # acct-3: event ingested after AS_OF → all features null/zero
     ]
     txn_path = tmp_path / "txn.parquet"
     write_transactions_parquet(events, txn_path)
@@ -67,7 +66,8 @@ class TestFeatureHealthReportStructure:
 
         assert isinstance(report, FeatureHealthReport)
         assert report.materialized_at == as_of
-        assert report.account_count == 2  # acct-3 has no events so not in store... wait
+        # acct-1 (2 events) and acct-2 (1 event); fixture has no acct-3 events
+        assert report.account_count == 2
 
     def test_report_has_one_stat_row_per_feature(
         self, store_with_data: tuple[Path, Path, datetime]

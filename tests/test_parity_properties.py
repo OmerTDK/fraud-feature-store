@@ -14,9 +14,14 @@ Why this matters:
 
 Design choices:
 - Small account pool (3 IDs) so cross-account interactions appear frequently.
-- Event times within a 48h window; as_of is at the end of that window so all windows
-  (1h, 24h, 7d) are exercised.
-- Ingested_at = event_time + non-negative lag (enforces ingestion-after-event invariant).
+- Event times within an 8-day window so the 7d cutoff boundary is reachable; events
+  older than 7 days are present in some draws, making txn_count_7d distinct from the
+  all-time count.
+- as_of is drawn as _EPOCH minus a small offset [0, 900s] so some events have
+  ingested_at > as_of and are excluded by the knowability predicate on both paths.
+  The clamping that previously forced 100% event visibility is intentionally removed.
+- Ingested_at = event_time + non-negative lag (enforces ingestion-after-event invariant);
+  no upper clamp so late-arriving events (ingested_at > as_of) appear in some draws.
 - example count and deadline tuned to keep CI fast (~10s budget per run).
 """
 
@@ -34,9 +39,17 @@ from fraud_feature_store.features import FEATURE_REGISTRY
 from fraud_feature_store.landing import write_transactions_parquet
 from fraud_feature_store.online_store import lookup, materialize
 
-# Fixed anchor for all drawn timestamps; end of a 48h window.
+# Fixed anchor for all drawn timestamps.
+# Event times are drawn relative to _EPOCH within an 8-day window so that
+# some events fall outside the 7d window, making txn_count_7d distinct from
+# the all-time count in at least some drawn examples.
 _EPOCH = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
-_WINDOW_SECONDS = 48 * 3600  # 48 hours
+_WINDOW_SECONDS = 8 * 24 * 3600  # 8 days — exceeds the 7d feature window
+
+# as_of is drawn as _EPOCH minus a lag of up to 900s.  Events with
+# ingested_at > as_of are excluded by the knowability predicate on both paths,
+# so the predicate is actually load-bearing in drawn examples.
+_MAX_AS_OF_LAG_SECONDS = 900
 
 # Small account pool: cross-account interactions appear frequently.
 _ACCOUNT_POOL = ["acct-prop-a", "acct-prop-b", "acct-prop-c"]
@@ -46,26 +59,34 @@ _TX_TYPES = [t.value for t in TransactionType]
 
 
 @st.composite
-def transaction_events(draw: st.DrawFn) -> list[TransactionEvent]:
-    """Draw a non-empty list of TransactionEvent-shaped objects.
+def transaction_stream(draw: st.DrawFn) -> tuple[list[TransactionEvent], datetime]:
+    """Draw a non-empty list of TransactionEvent-shaped objects plus a drawn as_of.
 
     Each event has:
     - A random account_id from _ACCOUNT_POOL.
-    - A random event_time within [_EPOCH - 48h, _EPOCH - 1s].
-    - An ingested_at = event_time + random non-negative lag (0 to 1800s).
+    - A random event_time within [_EPOCH - 8d, _EPOCH - 1s].
+    - An ingested_at = event_time + random non-negative lag (0 to 3600s).
+      No upper clamp: some events will have ingested_at > as_of and are
+      excluded by the knowability predicate on both serving paths.
     - A random transaction_type and amount.
     - Non-negative balances (0.00 for simplicity — valid per the schema).
+
+    Returns (events, as_of) so the caller can pass as_of to both serving paths.
     """
+    # Draw as_of first: _EPOCH minus a small lag so some events arrive late.
+    as_of_lag = draw(st.integers(min_value=0, max_value=_MAX_AS_OF_LAG_SECONDS))
+    as_of = _EPOCH - timedelta(seconds=as_of_lag)
+
     n = draw(st.integers(min_value=1, max_value=15))
     events: list[TransactionEvent] = []
     for i in range(n):
         account_id = draw(st.sampled_from(_ACCOUNT_POOL))
         event_offset_seconds = draw(st.integers(min_value=1, max_value=_WINDOW_SECONDS))
         event_time = _EPOCH - timedelta(seconds=event_offset_seconds)
-        lag_seconds = draw(st.integers(min_value=0, max_value=1800))
+        # lag up to 3600s; no clamp — events with ingested_at > as_of are
+        # excluded by the engine's JOIN predicate on both paths.
+        lag_seconds = draw(st.integers(min_value=0, max_value=3600))
         ingested_at = event_time + timedelta(seconds=lag_seconds)
-        # Clamp ingested_at to <= _EPOCH so knowability holds at as_of = _EPOCH.
-        ingested_at = min(ingested_at, _EPOCH)
         tx_type = draw(st.sampled_from(_TX_TYPES))
         amount_cents = draw(st.integers(min_value=1, max_value=100_000))
         amount = Decimal(amount_cents) / Decimal(100)
@@ -84,7 +105,7 @@ def transaction_events(draw: st.DrawFn) -> list[TransactionEvent]:
                 destination_balance_after=Decimal("0.00"),
             )
         )
-    return events
+    return events, as_of
 
 
 def _assert_parity_for_account(
@@ -109,7 +130,7 @@ def _assert_parity_for_account(
         )
 
 
-@given(events=transaction_events())
+@given(stream=transaction_stream())
 @settings(
     max_examples=40,
     deadline=timedelta(seconds=20),
@@ -118,19 +139,25 @@ def _assert_parity_for_account(
 )
 def test_offline_online_parity_is_a_property(
     tmp_path_factory: pytest.TempPathFactory,
-    events: list[TransactionEvent],
+    stream: tuple[list[TransactionEvent], datetime],
 ) -> None:
-    """For any drawn event set, offline == online for every account and every feature.
+    """For any drawn event set and as_of, offline == online for every account and feature.
 
-    This replaces '4 fixed probes' with a falsifiable property over the full
-    input space defined by the strategy above. Hypothesis will search for a
-    counter-example; if none is found within max_examples attempts, the property
-    is considered unfalsified for this run.
+    The drawn as_of varies within [_EPOCH - 900s, _EPOCH], so some events have
+    ingested_at > as_of and are excluded by the knowability predicate on both paths.
+    The 8-day event window ensures some events fall outside the 7d feature window,
+    making txn_count_7d distinct from the all-time count in some draws.
+
+    Both conditions make the visibility predicates load-bearing: a bug that omitted
+    the ingested_at or 7d cutoff filter would produce divergent results and be caught.
+
+    Hypothesis will search for a counter-example; if none is found within max_examples
+    attempts, the property is considered unfalsified for this run.
     """
+    events, as_of = stream
     tmp = tmp_path_factory.mktemp("prop")
     txn_path = tmp / "txn.parquet"
     store_path = tmp / "store.duckdb"
-    as_of = _EPOCH
 
     write_transactions_parquet(events, txn_path)
     materialize(txn_path, store_path, as_of=as_of)

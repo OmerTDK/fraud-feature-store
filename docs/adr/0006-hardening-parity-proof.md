@@ -46,10 +46,12 @@ UNION at word boundaries (case-insensitive). A subquery must start with SELECT o
 to reference the `events` alias; JOIN and UNION are the other two SQL constructs that can
 introduce an independent table scan.
 
-The guard is a compile-time firewall at definition time, not a runtime check. Any
-registry entry that would bypass the visibility JOIN fails to construct the
-`FeatureDefinition` object, making the escape hatch structurally impossible — not merely
-discouraged by review convention.
+The guard runs at definition time for all normal `FeatureDefinition(**kwargs)` construction
+paths, including every entry in FEATURE_REGISTRY.  Any registry entry that would bypass the
+visibility JOIN fails to construct the `FeatureDefinition` object through the normal API,
+making the escape hatch practically unreachable under normal usage — not merely discouraged
+by review convention.  Note: pydantic's `model_construct()` bypasses validators; the guard
+does not cover deliberate use of that internal API.
 
 `count(DISTINCT ...)` is a plain aggregate expression and does not contain a bare SELECT
 or FROM keyword; it is accepted. Tests confirm both the rejection of subquery expressions
@@ -59,18 +61,23 @@ and the acceptance of all existing and new registry features.
 
 `tests/test_parity_properties.py` uses hypothesis to draw:
 - A random list of 1–15 `TransactionEvent`-shaped events over a 3-account pool.
-- Events have random `event_time` within a 48h window and `ingested_at = event_time + lag`
-  (lag ∈ [0, 1800]s), clamped to the fixed `as_of`.
+- Events have random `event_time` within an **8-day** window (up from 48h) so some events
+  fall outside the 7d feature window; `txn_count_7d` differs from the all-time count in
+  some examples, making the 7d cutoff boundary load-bearing.
+- `as_of` is drawn as `_EPOCH minus [0, 900s]` (variable, not fixed) so some events have
+  `ingested_at > as_of`; the knowability predicate is therefore actually exercised.
+- `ingested_at = event_time + lag` (lag ∈ [0, 3600]s) with **no upper clamp** — late-arriving
+  events are present in drawn inputs and excluded by the `ingested_at <= as_of` predicate.
 - Random amounts, transaction types, and destination accounts.
 
-For each drawn input, the test lands the events, materializes the online store at `as_of`,
-computes the offline feature vectors for all accounts, and asserts `offline == online` for
-every account and every feature.
+For each drawn input, the test lands the events, materializes the online store at the drawn
+`as_of`, computes the offline feature vectors for all accounts, and asserts `offline == online`
+for every account and every feature.
 
 This converts "parity at 4 fixed probes" into "parity as an unfalsified property over
-40 hypothesis examples per CI run". Hypothesis shrinks any failing example to a minimal
-counter-case and records the seed for reproduction. The deadline is 20s per example to
-keep the CI budget under 2 minutes.
+40 hypothesis examples per CI run, covering varied as_of timestamps and event visibility".
+Hypothesis shrinks any failing example to a minimal counter-case and records the seed for
+reproduction. The deadline is 20s per example to keep the CI budget under 2 minutes.
 
 ### 3. Absolute-value pins for all accounts (catches symmetric bugs the parity harness misses)
 

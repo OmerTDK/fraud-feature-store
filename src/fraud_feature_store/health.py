@@ -20,13 +20,10 @@ from typing import Any
 
 import duckdb
 
+from fraud_feature_store._timestamps import str_to_timestamp
+from fraud_feature_store.engine import SET_SESSION_TIMEZONE_UTC
 from fraud_feature_store.features import FEATURE_REGISTRY
-from fraud_feature_store.online_store import (
-    METADATA_TABLE,
-    ONLINE_STORE_TABLE,
-    SET_SESSION_TIMEZONE_UTC,
-    _str_to_timestamp,
-)
+from fraud_feature_store.online_store import METADATA_TABLE, ONLINE_STORE_TABLE
 
 
 @dataclass(frozen=True)
@@ -137,7 +134,7 @@ def build_health_report(store_path: Path) -> FeatureHealthReport:
         ).fetchone()
         if meta is None:
             raise LookupError("Online store has no materialization metadata")
-        materialized_at = _str_to_timestamp(meta[0])
+        materialized_at = str_to_timestamp(meta[0])
 
         # Count accounts.
         account_count_row = conn.execute(f"SELECT COUNT(*) FROM {ONLINE_STORE_TABLE}").fetchone()

@@ -71,9 +71,10 @@ class FeatureDefinition(BaseModel):
         An expression like ``(SELECT ... FROM events WHERE ...)`` can read rows
         outside the bounded window and silently leak future events.
 
-        This validator is the compile-time defence: it rejects such expressions at
-        definition time so the guarantee 'knowability is enforced by the JOIN, not by
-        the feature author' holds for every entry in the registry.
+        This validator rejects subquery expressions at definition time for all normal
+        ``FeatureDefinition(**kwargs)`` construction paths, including every entry in
+        FEATURE_REGISTRY.  Note: pydantic's ``model_construct()`` bypasses validators;
+        the guard is effective in practice but is not an absolute compile-time invariant.
         """
         match = _SUBQUERY_PATTERN.search(self.aggregation_sql)
         if match:
