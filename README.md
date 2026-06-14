@@ -1,5 +1,8 @@
 # fraud-feature-store
 
+[![CI](https://github.com/OmerTDK/fraud-feature-store/actions/workflows/ci.yml/badge.svg)](https://github.com/OmerTDK/fraud-feature-store/actions/workflows/ci.yml)
+[![Docs](https://github.com/OmerTDK/fraud-feature-store/actions/workflows/docs.yml/badge.svg)](https://omertdk.github.io/fraud-feature-store/)
+
 Point-in-time-correct fraud feature store with **provable** online/offline parity — and a quantified demonstration of what goes wrong when those properties are missing.
 
 ---
@@ -47,8 +50,8 @@ This repo makes both failures **testable, measured, and fixed**. The deliverable
 │    (account, as_of)  │               │                        │
 │  → arbitrary         │               │  lookup(account_id)    │
 │    historical        │               │  → primary-key read    │
-│    timestamps        │               │    p50 ~3.1 ms         │
-│  ~1 s for 30 k       │               │    p95 ~3.8 ms         │
+│    timestamps        │               │    p50 ~4 ms           │
+│  ~1 s/30 k (M-series)│               │    p95 ~5 ms           │
 └──────────┬───────────┘               └──────────┬─────────────┘
            │                                      │
            └──────────────────┬───────────────────┘
@@ -131,7 +134,7 @@ make ci
 
 # Score one account via both paths and confirm parity
 make score
-# → side-by-side online/offline for acct-00418, all 9 served features, Parity: OK
+# → side-by-side online/offline for acct-00418, all 11 features, Parity: OK
 
 # Run the skew demonstration
 make skew-demo
@@ -139,7 +142,11 @@ make skew-demo
 
 # Latency benchmark (500 lookup() calls, p50/p95)
 uv run python benchmarks/bench_online_store.py
-# → p50 ~3.1 ms, p95 ~3.8 ms (threshold: 25 ms)
+# → p50 ~4 ms, p95 ~5 ms (threshold: 25 ms)
+
+# Generate API docs locally (published automatically on push to main)
+make docs
+# → docs/api/index.html
 
 # Docker (self-contained CI)
 make docker-build && make docker-test
@@ -160,8 +167,8 @@ All numbers are from the seed-42 run. Runtimes measured on Apple M-series; Linux
 | Of which: future fraud verdicts | 3 |
 | Accounts in online store | 509 |
 | Online store materialization (509 accounts, 30 k events) | ~65 ms (bulk Arrow INSERT) |
-| Online lookup p50 (single account, keyed read) | ~3.1 ms |
-| Online lookup p95 (500 calls, seed-42 store) | ~3.8 ms |
+| Online lookup p50 (single account, keyed read) | ~4 ms |
+| Online lookup p95 (500 calls, seed-42 store) | ~5 ms |
 | Online path skew at sim+10 min | 2 / 509 accounts (0.4%) |
 | Skew type | `txn_count_24h`: 0 (correct) vs 1 (naive EVENT_TIME) |
 | Test suite | **249 passed**, 0 failed, ~19 s |
@@ -189,6 +196,8 @@ total_amount_7d                                 28595.87             28595.87   
 cash_out_share_24h                    0.5770675228060927   0.5770675228060927     OK
 seconds_since_last_transaction               14760.09794          14760.09794     OK
 balance_volatility_24h                 297.5387597019925    297.5387597019925     OK
+distinct_destinations_24h                              4                    4     OK
+is_first_transaction                                   0                    0     OK
 
 Heuristic fraud score (online features): 0.5328
 Parity: OK — online and offline feature vectors are identical.
