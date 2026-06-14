@@ -33,6 +33,11 @@ from typing import Any
 from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
 from fraud_feature_store.online_store import lookup
 
+# Coefficients for the heuristic log-odds rule: lean on cash_out share, mild count boost.
+_CASH_OUT_SHARE_WEIGHT = 3.0
+_TXN_COUNT_WEIGHT = 0.1
+_LOG_ODDS_INTERCEPT = -2.0
+
 
 def _heuristic_fraud_score(features: dict[str, Any]) -> float:
     """Compute a heuristic fraud score from the feature vector.
@@ -43,15 +48,24 @@ def _heuristic_fraud_score(features: dict[str, Any]) -> float:
     """
     cash_out_share = features.get("cash_out_share_24h") or 0.0
     txn_count_24h = features.get("txn_count_24h") or 0
-    # log-odds: lean on cash_out share; add a mild count boost
-    log_odds = (3.0 * float(cash_out_share)) + (0.1 * float(txn_count_24h)) - 2.0
+    log_odds = (
+        (_CASH_OUT_SHARE_WEIGHT * float(cash_out_share))
+        + (_TXN_COUNT_WEIGHT * float(txn_count_24h))
+        + _LOG_ODDS_INTERCEPT
+    )
     return 1.0 / (1.0 + math.exp(-log_odds))
 
 
-def _feature_names_from_online(row: dict[str, Any]) -> list[str]:
-    """Return the feature column names from an online store row."""
-    excluded = {"account_id", "materialized_at"}
-    return [k for k in row if k not in excluded]
+def _feature_names_from_registry() -> list[str]:
+    """Return the feature column names from FEATURE_REGISTRY.
+
+    Deriving the parity scope from the registry (not the online store row) ensures
+    that a schema drift — where the store was materialized with an older registry —
+    is immediately visible as a KeyError rather than a silently truncated comparison.
+    """
+    from fraud_feature_store.features import FEATURE_REGISTRY
+
+    return [f.name for f in FEATURE_REGISTRY]
 
 
 def _parity_check(
@@ -89,7 +103,16 @@ def score_account(
         print(f"Account {account_id!r} not found in online store.", file=sys.stderr)
         return 1
 
-    feature_names = _feature_names_from_online(online_row)
+    store_materialized_at = online_row.get("materialized_at")
+    if store_materialized_at is not None and store_materialized_at != as_of:
+        print(
+            f"WARNING: store materialized at {store_materialized_at.isoformat()} "
+            f"but scoring as-of {as_of.isoformat()} — "
+            "parity comparison may be misleading (stale store)",
+            file=sys.stderr,
+        )
+
+    feature_names = _feature_names_from_registry()
     online_features = {name: online_row[name] for name in feature_names}
 
     # --- Offline path: as-of engine ---
