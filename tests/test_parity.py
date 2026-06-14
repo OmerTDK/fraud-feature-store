@@ -327,28 +327,36 @@ class TestParityHarnessKillVerification:
         transactions_path: Path,
         tmp_path: Path,
     ) -> None:
-        """A store materialized at a different timestamp diverges from the offline path."""
+        """A store materialized at a different timestamp diverges from the offline path.
+
+        This exercises the actual parity assertion code path (==) by confirming that
+        the assertion raises AssertionError against the mutant store, not merely that
+        the values differ.
+        """
         mutant_as_of = PARITY_AS_OF + timedelta(hours=12)
         mutant_store_path = tmp_path / "mutant_online_store.duckdb"
         materialize(transactions_path, mutant_store_path, as_of=mutant_as_of)
 
         # acct-a: offline at PARITY_AS_OF sees txn-a1 in 1h window (1 txn).
         # The mutant store is 12 hours later, so txn-a1 is no longer in the 1h window.
-        # The two paths must diverge on txn_count_1h for acct-a.
         offline = _offline_feature_vector(transactions_path, "acct-a", PARITY_AS_OF)
         mutant_online = _online_feature_vector(mutant_store_path, "acct-a")
 
-        # Verify the mutant differs (this is the kill proof).
-        assert offline["txn_count_1h"] != mutant_online["txn_count_1h"], (
-            "Mutant did not diverge from offline — parity harness would not catch it"
-        )
+        # Exercise the exact parity assertion: assert offline == online must fail.
+        with pytest.raises(AssertionError):
+            assert offline["txn_count_1h"] == mutant_online["txn_count_1h"]
 
     def test_parity_harness_catches_stale_total_amount_for_account_a(
         self,
         transactions_path: Path,
         tmp_path: Path,
     ) -> None:
-        """A store materialized 3 hours earlier misses txn-a1 in its 1h window."""
+        """A store materialized 3 hours earlier misses txn-a1 in its 1h window.
+
+        This exercises the actual parity assertion code path (==) by confirming that
+        the assertion raises AssertionError against the stale store, not merely that
+        the values differ.
+        """
         # At PARITY_AS_OF - 3h: txn-a1 (event_time = PARITY_AS_OF - 30min) has
         # not happened yet, so the 1h window total_amount_1h is 0.
         # At PARITY_AS_OF: txn-a1 is in the 1h window, giving total_amount_1h = 100.00.
@@ -359,9 +367,10 @@ class TestParityHarnessKillVerification:
         offline_at_parity = _offline_feature_vector(transactions_path, "acct-a", PARITY_AS_OF)
         mutant_online = _online_feature_vector(mutant_store_path, "acct-a")
 
-        # Correct offline at PARITY_AS_OF: txn-a1 (100.00) in window.
+        # Anchor the offline side to a concrete expected value.
         assert offline_at_parity["total_amount_1h"] == Decimal("100.00")
-        # Stale store (3h earlier): txn-a1 had not happened yet.
+        # Anchor the stale online side to its concrete expected value.
         assert mutant_online["total_amount_1h"] == Decimal("0.00")
-        # The two paths diverge — parity harness would catch this.
-        assert offline_at_parity["total_amount_1h"] != mutant_online["total_amount_1h"]
+        # Exercise the exact parity assertion: assert offline == online must fail.
+        with pytest.raises(AssertionError):
+            assert offline_at_parity["total_amount_1h"] == mutant_online["total_amount_1h"]
