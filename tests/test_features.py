@@ -27,6 +27,51 @@ def build_definition(**overrides: object) -> FeatureDefinition:
     return FeatureDefinition(**parameters)
 
 
+class TestInjectionGuard:
+    """Aggregation SQL containing subquery keywords must be rejected at definition time."""
+
+    @pytest.mark.parametrize(
+        "bad_sql",
+        [
+            "(SELECT count(*) FROM events WHERE {in_window})",
+            "count(events.transaction_id) FILTER (WHERE {in_window} AND amount > (select 0))",
+            "count(events.transaction_id) FILTER (WHERE {in_window}) from dual",
+            "count(events.t) FILTER (WHERE {in_window}) union all select 0",
+            "JOIN subq ON true",
+        ],
+    )
+    def test_rejects_aggregation_sql_with_subquery_keywords(self, bad_sql: str) -> None:
+        """A subquery keyword in aggregation_sql bypasses the visibility JOIN."""
+        with pytest.raises(ValidationError, match="subquery"):
+            build_definition(aggregation_sql=bad_sql, window=timedelta(hours=1))
+
+    def test_accepts_legitimate_count_distinct_expression(self) -> None:
+        """count(DISTINCT ...) is a plain aggregate expression, not a subquery."""
+        definition = build_definition(
+            name="distinct_targets",
+            aggregation_sql=(
+                "count(DISTINCT events.destination_account_id) FILTER (WHERE {in_window})"
+            ),
+        )
+        assert definition.name == "distinct_targets"
+
+    def test_kill_verify_guard_catches_select_keyword(self) -> None:
+        """Confirm the guard raises for an expression containing SELECT (case-insensitive)."""
+        with pytest.raises(ValidationError, match="subquery"):
+            build_definition(
+                name="bad_feature",
+                aggregation_sql="(select max(events.amount) from events where {in_window})",
+                window=timedelta(hours=1),
+            )
+
+    def test_all_existing_registry_features_pass_guard(self) -> None:
+        """The guard must not reject any feature already in the registry."""
+        # Construction of FEATURE_REGISTRY at module import already ran the validator;
+        # this test makes the non-regression contract explicit.
+        for feature in FEATURE_REGISTRY:
+            assert feature.name  # validator ran without raising
+
+
 def test_accepts_a_complete_windowed_definition() -> None:
     definition = build_definition()
 
@@ -114,7 +159,7 @@ def test_windowed_registry_features_reference_the_window_placeholder() -> None:
             assert WINDOW_PREDICATE_PLACEHOLDER in feature.aggregation_sql, feature.name
 
 
-def test_registry_pins_the_phase_2_feature_set() -> None:
+def test_registry_pins_the_full_feature_set() -> None:
     names = [feature.name for feature in FEATURE_REGISTRY]
 
     assert names == [
@@ -127,4 +172,6 @@ def test_registry_pins_the_phase_2_feature_set() -> None:
         "cash_out_share_24h",
         "seconds_since_last_transaction",
         "balance_volatility_24h",
+        "distinct_destinations_24h",
+        "is_first_transaction",
     ]
