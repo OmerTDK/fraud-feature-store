@@ -276,6 +276,8 @@ def test_training_frame_schema_is_pinned(landing_paths: tuple[Path, Path]) -> No
         "cash_out_share_24h": "double",
         "seconds_since_last_transaction": "double",
         "balance_volatility_24h": "double",
+        "distinct_destinations_24h": "int64",
+        "is_first_transaction": "int64",
         "is_fraud": "bool",
         "label_available_at": "timestamp[us, tz=UTC]",
     }

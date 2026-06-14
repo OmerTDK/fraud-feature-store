@@ -97,7 +97,7 @@ def test_cli_reports_quantified_outcomes(
         f"would add {expected_leaked_row_count} rows whose labels were not yet available "
         f"({expected_leaked_fraud_count} fraud verdicts from the future)"
     )
-    assert output_lines[2].startswith("Computed 9 features per row in ")
+    assert output_lines[2].startswith("Computed 11 features per row in ")
     assert output_lines[2].endswith("s")
 
 

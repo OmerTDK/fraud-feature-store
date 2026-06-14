@@ -58,7 +58,7 @@ def build_event(
     return TransactionEvent(**parameters)
 
 
-# Fixed event fixture with enough history to exercise all 9 features.
+# Fixed event fixture with enough history to exercise all 11 registry features.
 # Four accounts at PARITY_AS_OF; acct-future has its sole event ingested after
 # PARITY_AS_OF, so all features are zero/null at that timestamp.
 FIXTURE_EVENTS = [
@@ -234,7 +234,7 @@ class TestOnlineOfflineParity:
                 f"Feature {feature.name!r} missing from online vector for {account_id!r}"
             )
 
-    def test_parity_covers_all_nine_registry_features(
+    def test_parity_covers_all_registry_features(
         self,
         transactions_path: Path,
         online_store_path: Path,
@@ -245,7 +245,7 @@ class TestOnlineOfflineParity:
 
         assert set(offline.keys()) == {f.name for f in FEATURE_REGISTRY}
         assert set(online.keys()) == {f.name for f in FEATURE_REGISTRY}
-        assert len(FEATURE_REGISTRY) == 9
+        assert len(FEATURE_REGISTRY) == 11
 
     def test_late_ingested_event_excluded_consistently_on_both_paths(
         self,
@@ -293,33 +293,125 @@ class TestOnlineOfflineParity:
         assert offline["txn_count_24h"] == 1
         assert online["txn_count_24h"] == 1
 
-    def test_double_feature_values_are_pinned_for_acct_a(
+    def test_all_feature_values_are_pinned_for_acct_a(
         self,
         transactions_path: Path,
         online_store_path: Path,
     ) -> None:
-        """Pin concrete expected values for every DOUBLE feature on acct-a.
+        """Pin concrete expected values for ALL 11 features on acct-a on both paths.
 
-        Without absolute-value pins a bug that returns 0.0 for all DOUBLE features
-        on both paths would pass the symmetric parity tests.
+        Symmetric parity tests (offline == online) cannot catch a bug that produces
+        the same wrong value on both paths. Absolute-value pins are the second line of
+        defence: they fail when the parity harness would silently pass.
         """
         offline = _offline_feature_vector(transactions_path, "acct-a", PARITY_AS_OF)
         online = _online_feature_vector(online_store_path, "acct-a")
 
-        # txn-a1 is 30 min (1800 s) before PARITY_AS_OF — the most recent knowable event.
-        assert offline["seconds_since_last_transaction"] == 1800.0
-        assert online["seconds_since_last_transaction"] == 1800.0
+        # Counts: txn-a1 (30min ago, knowable), txn-a2 (2h ago, knowable),
+        # txn-a3 (3 days ago, knowable), txn-a4 (late-ingested, excluded).
+        for v in (offline, online):
+            assert v["txn_count_1h"] == 1  # only txn-a1 in last 1h
+            assert v["txn_count_24h"] == 2  # txn-a1 + txn-a2
+            assert v["txn_count_7d"] == 3  # txn-a1 + txn-a2 + txn-a3
 
-        # 24 h window: txn-a1 CASH_OUT 100.00 + txn-a2 PAYMENT 50.00 = 150.00 total.
-        # cash_out_share = 100 / 150.
-        expected_cash_out_share = 100.0 / 150.0
-        assert offline["cash_out_share_24h"] == expected_cash_out_share
-        assert online["cash_out_share_24h"] == expected_cash_out_share
+        # Amounts
+        for v in (offline, online):
+            assert v["total_amount_1h"] == Decimal("100.00")  # txn-a1 only
+            assert v["total_amount_24h"] == Decimal("150.00")  # txn-a1 + txn-a2
+            assert v["total_amount_7d"] == Decimal("350.00")  # 100 + 50 + 200
 
-        # 24 h window balance_after values: txn-a1 => 900.00, txn-a2 => 1000.00.
-        # stddev_pop([900, 1000]) = 50.0.
-        assert offline["balance_volatility_24h"] == 50.0
-        assert online["balance_volatility_24h"] == 50.0
+        # DOUBLE features
+        for v in (offline, online):
+            assert v["seconds_since_last_transaction"] == 1800.0  # txn-a1 at -30min
+            assert v["cash_out_share_24h"] == 100.0 / 150.0  # CASH_OUT 100 / total 150
+            assert v["balance_volatility_24h"] == 50.0  # stddev_pop([900, 1000])
+
+        # Novelty features
+        for v in (offline, online):
+            # 24h window: txn-a1 (dest=merchant-0001) + txn-a2 (dest=merchant-0001) = 1 distinct
+            assert v["distinct_destinations_24h"] == 1
+            # acct-a has 3 knowable events in full history, so is_first_transaction = 0
+            assert v["is_first_transaction"] == 0
+
+    def test_all_feature_values_are_pinned_for_acct_b(
+        self,
+        transactions_path: Path,
+        online_store_path: Path,
+    ) -> None:
+        """Pin concrete expected values for ALL 11 features on acct-b on both paths.
+
+        acct-b has one event at exactly PARITY_AS_OF - 1h (exclusive lower bound).
+        """
+        offline = _offline_feature_vector(transactions_path, "acct-b", PARITY_AS_OF)
+        online = _online_feature_vector(online_store_path, "acct-b")
+
+        # Counts: txn-b1 at exactly as_of - 1h is EXCLUDED from 1h window (exclusive bound)
+        # but INCLUDED in 24h and 7d windows.
+        for v in (offline, online):
+            assert v["txn_count_1h"] == 0
+            assert v["txn_count_24h"] == 1
+            assert v["txn_count_7d"] == 1
+
+        # Amounts mirror counts
+        for v in (offline, online):
+            assert v["total_amount_1h"] == Decimal("0.00")
+            assert v["total_amount_24h"] == Decimal("10.00")
+            assert v["total_amount_7d"] == Decimal("10.00")
+
+        # DOUBLE features
+        for v in (offline, online):
+            # Most recent knowable event is txn-b1, exactly 1 hour (3600 s) before as_of.
+            assert v["seconds_since_last_transaction"] == 3600.0
+            # PAYMENT (not CASH_OUT): share = 0 / 10 = 0.0
+            assert v["cash_out_share_24h"] == 0.0
+            # stddev_pop of a single balance_after value (0.00) = 0.0
+            assert v["balance_volatility_24h"] == 0.0
+
+        # Novelty features
+        for v in (offline, online):
+            # txn-b1 destination is merchant-0001 (default in build_event); 1 distinct
+            assert v["distinct_destinations_24h"] == 1
+            # acct-b has exactly 1 knowable event in history → is_first_transaction = 1
+            assert v["is_first_transaction"] == 1
+
+    def test_all_feature_values_are_pinned_for_acct_c(
+        self,
+        transactions_path: Path,
+        online_store_path: Path,
+    ) -> None:
+        """Pin concrete expected values for ALL 11 features on acct-c on both paths.
+
+        acct-c has one event (txn-c1) with event_time = PARITY_AS_OF - 10min and
+        ingested_at = PARITY_AS_OF exactly (boundary-inclusive on the knowability axis).
+        """
+        offline = _offline_feature_vector(transactions_path, "acct-c", PARITY_AS_OF)
+        online = _online_feature_vector(online_store_path, "acct-c")
+
+        # Counts: txn-c1 is within all windows and knowable (ingested_at == PARITY_AS_OF).
+        for v in (offline, online):
+            assert v["txn_count_1h"] == 1
+            assert v["txn_count_24h"] == 1
+            assert v["txn_count_7d"] == 1
+
+        # Amounts
+        for v in (offline, online):
+            assert v["total_amount_1h"] == Decimal("10.00")
+            assert v["total_amount_24h"] == Decimal("10.00")
+            assert v["total_amount_7d"] == Decimal("10.00")
+
+        # DOUBLE features
+        for v in (offline, online):
+            # txn-c1 event_time is 10 minutes (600 s) before PARITY_AS_OF.
+            assert v["seconds_since_last_transaction"] == 600.0
+            # PAYMENT: cash_out_share_24h = 0.0
+            assert v["cash_out_share_24h"] == 0.0
+            # stddev_pop of a single value = 0.0
+            assert v["balance_volatility_24h"] == 0.0
+
+        # Novelty features
+        for v in (offline, online):
+            assert v["distinct_destinations_24h"] == 1
+            assert v["is_first_transaction"] == 1
 
     def test_zero_knowable_events_produces_null_feature_vector_on_both_paths(
         self,
