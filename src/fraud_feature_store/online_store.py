@@ -36,7 +36,7 @@ from fraud_feature_store.engine import (
     FeatureRequest,
     compute_features_as_of,
 )
-from fraud_feature_store.features import FEATURE_REGISTRY, FeatureDefinition
+from fraud_feature_store.features import DTYPE_TO_DDL, FEATURE_REGISTRY, FeatureDefinition
 
 # The online store holds exactly one row per account: its current feature vector.
 ONLINE_STORE_TABLE = "online_features"
@@ -97,13 +97,12 @@ def _str_to_timestamp(s: str) -> datetime:
 
 
 def _feature_column_ddl(features: tuple[FeatureDefinition, ...]) -> str:
-    """Render CREATE TABLE column definitions for the feature set."""
-    type_map = {
-        "BIGINT": "BIGINT",
-        "DOUBLE": "DOUBLE",
-        "DECIMAL(18,2)": "DECIMAL(18,2)",
-    }
-    return ",\n    ".join(f"{f.name} {type_map[f.dtype]}" for f in features)
+    """Render CREATE TABLE column definitions for the feature set.
+
+    Uses the authoritative DTYPE_TO_DDL mapping from features.py so that
+    adding a new dtype to the registry is a single-site change.
+    """
+    return ",\n    ".join(f"{f.name} {DTYPE_TO_DDL[f.dtype]}" for f in features)
 
 
 def _ensure_schema(connection: duckdb.DuckDBPyConnection) -> None:
@@ -122,23 +121,46 @@ def _upsert_rows(
     rows: list[dict[str, Any]],
     materialized_at: datetime,
 ) -> None:
-    """Write feature rows into the online store, replacing any existing row for an account."""
-    feature_names = [f.name for f in FEATURE_REGISTRY]
-    col_names = ", ".join(feature_names)
-    # +2 for account_id and materialized_at
-    placeholders = ", ".join(["?"] * (len(feature_names) + 2))
-    col_updates = ",\n    ".join(f"{n} = excluded.{n}" for n in feature_names)
-    sql = UPSERT_FEATURES_SQL.format(
-        table=ONLINE_STORE_TABLE,
-        col_names=col_names,
-        placeholders=placeholders,
-        col_updates=col_updates,
-    )
-    ts_str = _timestamp_to_str(materialized_at)
-    for row in rows:
-        values = [row["account_id"], ts_str] + [row[n] for n in feature_names]
-        connection.execute(sql, values)
+    """Write feature rows into the online store via a single bulk Arrow INSERT.
 
+    The previous row-by-row loop executed one DuckDB statement per account.
+    This implementation registers the full result set as an Arrow relation and
+    issues a single INSERT ... SELECT, cutting round-trip overhead at 500+ accounts.
+    Parity and idempotency semantics are unchanged: the ON CONFLICT clause still
+    replaces every column for an existing account_id.
+    """
+    import pyarrow as pa
+
+    feature_names = [f.name for f in FEATURE_REGISTRY]
+    ts_str = _timestamp_to_str(materialized_at)
+
+    # Build an Arrow table from the rows dict list; preserve dtypes via cast.
+    account_ids = pa.array([r["account_id"] for r in rows], type=pa.string())
+    mat_at_col = pa.array([ts_str] * len(rows), type=pa.string())
+    cols: dict[str, pa.Array] = {"account_id": account_ids, "materialized_at": mat_at_col}
+    for feat in FEATURE_REGISTRY:
+        raw = [r[feat.name] for r in rows]
+        if feat.dtype == "BIGINT":
+            cols[feat.name] = pa.array(raw, type=pa.int64())
+        elif feat.dtype == "DECIMAL(18,2)":
+            cols[feat.name] = pa.array(raw, type=pa.decimal128(18, 2))
+        else:  # DOUBLE
+            cols[feat.name] = pa.array(raw, type=pa.float64())
+
+    arrow_table = pa.table(cols)
+    connection.register("_upsert_staging", arrow_table)
+
+    col_names = ", ".join(feature_names)
+    col_updates = ",\n    ".join(f"{n} = excluded.{n}" for n in feature_names)
+    bulk_sql = f"""
+INSERT INTO {ONLINE_STORE_TABLE} (account_id, materialized_at, {col_names})
+SELECT account_id, materialized_at, {col_names} FROM _upsert_staging
+ON CONFLICT (account_id) DO UPDATE SET
+    materialized_at = excluded.materialized_at,
+    {col_updates}
+"""
+    connection.execute(bulk_sql)
+    connection.unregister("_upsert_staging")
     connection.execute(UPSERT_METADATA_SQL, [ts_str])
 
 
