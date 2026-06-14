@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from fraud_feature_store.engine import AsOfAxis, FeatureRequest, compute_features_as_of
 from fraud_feature_store.events import TransactionEvent, TransactionType
 from fraud_feature_store.landing import write_transactions_parquet
 from fraud_feature_store.skew_demo import (
@@ -135,8 +134,8 @@ class TestLabelLeakageSummary:
         ]
         labels_path = tmp_path / "labels.parquet"
         write_labels_parquet(labels, labels_path)
-        result = measure_label_leakage(skew_transactions_path, labels_path, cutoff)
-        assert isinstance(result, LabelLeakageSummary)
+        leakage_summary = measure_label_leakage(skew_transactions_path, labels_path, cutoff)
+        assert isinstance(leakage_summary, LabelLeakageSummary)
 
     def test_correct_row_count_excludes_immature_labels(
         self, tmp_path: Path, skew_transactions_path: Path
@@ -166,16 +165,16 @@ class TestLabelLeakageSummary:
         ]
         labels_path = tmp_path / "labels.parquet"
         write_labels_parquet(labels, labels_path)
-        result = measure_label_leakage(skew_transactions_path, labels_path, cutoff)
+        leakage_summary = measure_label_leakage(skew_transactions_path, labels_path, cutoff)
 
         # Correct: txn-e1 + txn-l1 (txn-e2 immature; txn-l2 not ingested yet)
-        assert result.correct_row_count == 2
-        # Leaky: txn-e1 + txn-e2 + txn-l1 (txn-l2 still excluded on event_time)
-        # Wait — txn-l2 event_time = DEMO_AS_OF - 45min < cutoff, so it could be reached
-        # by the leaky path IF it has a label. It doesn't in this fixture, so still 3.
-        assert result.leaky_row_count == 3
-        assert result.leaked_row_count == 1
-        assert result.leaked_fraud_count == 1
+        assert leakage_summary.correct_row_count == 2
+        # Leaky: txn-e1 + txn-e2 + txn-l1 = 3. txn-l2 has ingested_at = DEMO_AS_OF + 30min >
+        # cutoff, so it is excluded from both correct and leaky paths on ingested_at,
+        # regardless of whether it has a label.
+        assert leakage_summary.leaky_row_count == 3
+        assert leakage_summary.leaked_row_count == 1
+        assert leakage_summary.leaked_fraud_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -186,124 +185,123 @@ class TestLabelLeakageSummary:
 class TestOnlineSkewSummary:
     """measure_online_skew quantifies feature divergence between correct and naive online paths."""
 
-    def test_returns_online_skew_summary_type(
-        self, skew_transactions_path: Path, tmp_path: Path
-    ) -> None:
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
-        assert isinstance(result, OnlineSkewSummary)
+    def test_returns_online_skew_summary_type(self, skew_transactions_path: Path) -> None:
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        assert isinstance(skew_summary, OnlineSkewSummary)
 
-    def test_skewed_accounts_count_is_exact(
-        self, skew_transactions_path: Path, tmp_path: Path
-    ) -> None:
+    def test_skewed_accounts_count_is_exact(self, skew_transactions_path: Path) -> None:
         """Only acct-late has a late-arriving event; acct-early agrees on both axes."""
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
         # acct-late diverges; acct-early agrees
-        assert result.skewed_account_count == 1
+        assert skew_summary.skewed_account_count == 1
 
-    def test_total_accounts_is_exact(self, skew_transactions_path: Path, tmp_path: Path) -> None:
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
-        assert result.total_account_count == 2
+    def test_total_accounts_is_exact(self, skew_transactions_path: Path) -> None:
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        assert skew_summary.total_account_count == 2
 
-    def test_skew_rate_is_exact(self, skew_transactions_path: Path, tmp_path: Path) -> None:
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
-        assert result.skew_rate == 0.5
+    def test_skew_rate_is_exact(self, skew_transactions_path: Path) -> None:
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        assert skew_summary.skew_rate == 0.5
 
     def test_naive_path_inflates_txn_count_24h_for_late_account(
-        self, skew_transactions_path: Path, tmp_path: Path
+        self, skew_transactions_path: Path
     ) -> None:
         """The naive EVENT_TIME path sees txn-l2 (late-arriving) in the 24h window.
 
         Correct INGESTED_AT path: txn-l2 invisible → acct-late txn_count_24h = 1
         Naive EVENT_TIME path: txn-l2 visible → acct-late txn_count_24h = 2
         """
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
 
         acct_late_divergence = next(
-            d for d in result.per_account_divergences if d["account_id"] == "acct-late"
+            d for d in skew_summary.per_account_divergences if d["account_id"] == "acct-late"
         )
         assert acct_late_divergence["correct_txn_count_24h"] == 1
         assert acct_late_divergence["naive_txn_count_24h"] == 2
 
     def test_naive_path_inflates_total_amount_24h_for_late_account(
-        self, skew_transactions_path: Path, tmp_path: Path
+        self, skew_transactions_path: Path
     ) -> None:
         """The naive path includes txn-l2 (200.00) in total_amount_24h.
 
         Correct INGESTED_AT path: 75.00 (only txn-l1)
         Naive EVENT_TIME path: 75.00 + 200.00 = 275.00
         """
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
 
         acct_late_divergence = next(
-            d for d in result.per_account_divergences if d["account_id"] == "acct-late"
+            d for d in skew_summary.per_account_divergences if d["account_id"] == "acct-late"
         )
         assert acct_late_divergence["correct_total_amount_24h"] == Decimal("75.00")
         assert acct_late_divergence["naive_total_amount_24h"] == Decimal("275.00")
 
-    def test_early_account_has_no_divergence(
-        self, skew_transactions_path: Path, tmp_path: Path
-    ) -> None:
+    def test_early_account_has_no_divergence(self, skew_transactions_path: Path) -> None:
         """acct-early has no late-arriving events; both axes see the same events."""
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
 
-        acct_early_ids = {d["account_id"] for d in result.per_account_divergences}
+        acct_early_ids = {d["account_id"] for d in skew_summary.per_account_divergences}
         assert "acct-early" not in acct_early_ids
 
-    def test_summary_repr_includes_skew_rate(
-        self, skew_transactions_path: Path, tmp_path: Path
-    ) -> None:
-        result = measure_online_skew(skew_transactions_path, DEMO_AS_OF, tmp_path)
-        text = str(result)
+    def test_summary_repr_includes_skew_rate(self, skew_transactions_path: Path) -> None:
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        text = str(skew_summary)
         assert "50.0%" in text or "0.5" in text
+
+    def test_divergence_record_contains_all_registry_features(
+        self, skew_transactions_path: Path
+    ) -> None:
+        """Every per-account divergence record must carry correct_* and naive_* for all features.
+
+        A mutant that only emits diverging features would pass the per-feature value
+        tests above but fail this completeness check.
+        """
+        from fraud_feature_store.features import FEATURE_REGISTRY
+
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        acct_late_divergence = next(
+            d for d in skew_summary.per_account_divergences if d["account_id"] == "acct-late"
+        )
+        expected_keys = (
+            {"account_id"}
+            | {f"correct_{f.name}" for f in FEATURE_REGISTRY}
+            | {f"naive_{f.name}" for f in FEATURE_REGISTRY}
+        )
+        assert set(acct_late_divergence.keys()) == expected_keys
 
 
 # ---------------------------------------------------------------------------
-# Kill-verification: the skew test must catch a naive online store
+# Kill-verification: mutating the axis in measure_online_skew must be caught
 # ---------------------------------------------------------------------------
 
 
 class TestSkewKillVerification:
-    """A naive online store (EVENT_TIME axis) must produce different values than
-    the correct store (INGESTED_AT axis) for accounts with late-arriving events.
+    """measure_online_skew must detect the INGESTED_AT vs EVENT_TIME axis choice.
 
-    This confirms measure_online_skew is not trivially satisfied by an implementation
-    that returns the same value from both paths.
+    The kill-verification: swapping AsOfAxis.INGESTED_AT to AsOfAxis.EVENT_TIME
+    in the correct_vectors call inside measure_online_skew causes both paths to
+    use EVENT_TIME, so acct-late no longer diverges and skewed_account_count
+    drops from 1 to 0 — failing test_skewed_accounts_count_is_exact.
+
+    This test calls measure_online_skew directly (not compute_features_as_of),
+    so it is the test the axis-swap mutant must kill.
     """
 
-    def test_naive_event_time_store_diverges_from_correct_for_late_account(
+    def test_measure_online_skew_detects_late_arriving_event_divergence(
         self,
         skew_transactions_path: Path,
-        tmp_path: Path,  # noqa: ARG002
     ) -> None:
-        """Materialize with EVENT_TIME axis; assert it differs from INGESTED_AT.
+        """measure_online_skew must report skewed_account_count == 1 for the fixture.
 
-        This is the kill-verification: if someone "fixed" measure_online_skew by
-        making the naive path also use INGESTED_AT, this test would fail because
-        both stores would be identical.
+        If the correct path were also run with EVENT_TIME (axis-swap mutant), both
+        paths would see txn-l2 and skewed_account_count would drop to 0, killing
+        this assertion.
         """
-
-        # Correct: INGESTED_AT
-        correct_request = FeatureRequest(request_id="r1", account_id="acct-late", as_of=DEMO_AS_OF)
-        correct_result = compute_features_as_of(
-            skew_transactions_path, [correct_request], AsOfAxis.INGESTED_AT
+        skew_summary = measure_online_skew(skew_transactions_path, DEMO_AS_OF)
+        assert skew_summary.skewed_account_count == 1, (
+            "Expected exactly 1 skewed account (acct-late). "
+            "If this is 0, the correct path may be using EVENT_TIME instead of INGESTED_AT "
+            "in measure_online_skew — check the axis passed to correct_vectors."
         )
-        correct_count = correct_result.to_pylist()[0]["txn_count_24h"]
-
-        # Naive: EVENT_TIME
-        naive_request = FeatureRequest(request_id="r2", account_id="acct-late", as_of=DEMO_AS_OF)
-        naive_result = compute_features_as_of(
-            skew_transactions_path, [naive_request], AsOfAxis.EVENT_TIME
-        )
-        naive_count = naive_result.to_pylist()[0]["txn_count_24h"]
-
-        # They must diverge for the demonstration to be non-trivial
-        assert correct_count != naive_count, (
-            f"Expected divergence for acct-late: "
-            f"correct={correct_count}, naive={naive_count} — "
-            "fix the fixture or the skew_demo implementation"
-        )
-        assert correct_count == 1
-        assert naive_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -341,39 +339,41 @@ class TestSeed42RegressionPins:
     @requires_seed42_data
     def test_label_leakage_correct_row_count_at_feb15_cutoff(self) -> None:
         """26,661 training rows at the 2026-02-15 cutoff (the leakage-free path)."""
-        result = measure_label_leakage(
+        leakage_summary = measure_label_leakage(
             SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
         )
-        assert result.correct_row_count == 26661
+        assert leakage_summary.correct_row_count == 26661
 
     @requires_seed42_data
     def test_label_leakage_leaked_row_count_at_feb15_cutoff(self) -> None:
         """3,371 extra rows in the naive label join at the 2026-02-15 cutoff."""
-        result = measure_label_leakage(
+        leakage_summary = measure_label_leakage(
             SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
         )
-        assert result.leaked_row_count == 3371
+        assert leakage_summary.leaked_row_count == 3371
 
     @requires_seed42_data
     def test_label_leakage_leaked_fraud_count_at_feb15_cutoff(self) -> None:
         """3 of the 3,371 leaked rows are future fraud verdicts."""
-        result = measure_label_leakage(
+        leakage_summary = measure_label_leakage(
             SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
         )
-        assert result.leaked_fraud_count == 3
+        assert leakage_summary.leaked_fraud_count == 3
 
     @requires_seed42_data
     def test_online_skew_account_count_at_sim_start_plus_10min(self) -> None:
         """2 accounts diverge at 10 minutes into the simulation."""
-        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
-        assert result.skewed_account_count == 2
-        assert result.total_account_count == 509
+        skew_summary = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        assert skew_summary.skewed_account_count == 2
+        assert skew_summary.total_account_count == 509
 
     @requires_seed42_data
     def test_online_skew_acct_00074_inflated_count_at_sim_start_plus_10min(self) -> None:
         """acct-00074: naive path inflates txn_count_24h from 0 to 1 at sim+10min."""
-        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
-        acct = next(d for d in result.per_account_divergences if d["account_id"] == "acct-00074")
+        skew_summary = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        acct = next(
+            d for d in skew_summary.per_account_divergences if d["account_id"] == "acct-00074"
+        )
         assert acct["correct_txn_count_24h"] == 0
         assert acct["naive_txn_count_24h"] == 1
         assert acct["correct_total_amount_24h"] == Decimal("0.00")
@@ -381,8 +381,10 @@ class TestSeed42RegressionPins:
     @requires_seed42_data
     def test_online_skew_acct_00383_inflated_count_at_sim_start_plus_10min(self) -> None:
         """acct-00383: naive path inflates txn_count_24h from 0 to 1 at sim+10min."""
-        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
-        acct = next(d for d in result.per_account_divergences if d["account_id"] == "acct-00383")
+        skew_summary = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        acct = next(
+            d for d in skew_summary.per_account_divergences if d["account_id"] == "acct-00383"
+        )
         assert acct["correct_txn_count_24h"] == 0
         assert acct["naive_txn_count_24h"] == 1
         assert acct["correct_total_amount_24h"] == Decimal("0.00")

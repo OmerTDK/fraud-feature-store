@@ -23,6 +23,10 @@ from fraud_feature_store.online_store import materialize
 SCORE_AS_OF = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
 INGESTION_LAG = timedelta(seconds=10)
 
+# Stale-store as_of: 3 hours before SCORE_AS_OF, before any fixture events are ingested.
+# The store at this timestamp sees 0 transactions; scoring at SCORE_AS_OF sees 2.
+STORE_STALE_AS_OF = SCORE_AS_OF - timedelta(hours=3)
+
 
 def build_event(
     transaction_id: str,
@@ -71,6 +75,23 @@ def score_store_path(
 ) -> Path:
     store_path = tmp_path_factory.mktemp("score_store") / "online_store.duckdb"
     materialize(score_transactions_path, store_path, as_of=SCORE_AS_OF)
+    return store_path
+
+
+@pytest.fixture(scope="module")
+def stale_store_path(
+    tmp_path_factory: pytest.TempPathFactory, score_transactions_path: Path
+) -> Path:
+    """Online store materialized 3 hours before SCORE_AS_OF.
+
+    At STORE_STALE_AS_OF neither fixture event has been ingested (both have
+    ingested_at = event_time + 10s, and event_times are -2h and -30min relative
+    to SCORE_AS_OF, so they are all after STORE_STALE_AS_OF).  The store sees 0
+    transactions.  Scoring with the offline engine at SCORE_AS_OF sees 2
+    transactions, producing a guaranteed parity violation.
+    """
+    store_path = tmp_path_factory.mktemp("stale_store") / "online_store.duckdb"
+    materialize(score_transactions_path, store_path, as_of=STORE_STALE_AS_OF)
     return store_path
 
 
@@ -133,6 +154,24 @@ class TestScoreAccount:
         )
         assert exit_code == 1
 
+    def test_returns_one_on_feature_divergence(
+        self, score_transactions_path: Path, stale_store_path: Path
+    ) -> None:
+        """score_account returns 1 when online and offline feature vectors disagree.
+
+        The stale store was materialized before any fixture events were ingested, so
+        it records 0 transactions for acct-score.  The offline engine run at SCORE_AS_OF
+        sees 2 transactions, producing a guaranteed divergence on txn_count_24h (and
+        other features), exercising the exit_code=1 branch in score_account.
+        """
+        exit_code = score_account(
+            account_id="acct-score",
+            store_path=stale_store_path,
+            transactions_path=score_transactions_path,
+            as_of=SCORE_AS_OF,
+        )
+        assert exit_code == 1
+
 
 class TestFraudScoreCli:
     """The fraud-score CLI parses arguments and dispatches to score_account."""
@@ -141,7 +180,7 @@ class TestFraudScoreCli:
         import subprocess
         import sys
 
-        result = subprocess.run(
+        cli_result = subprocess.run(
             [
                 sys.executable,
                 "-m",
@@ -154,13 +193,13 @@ class TestFraudScoreCli:
             capture_output=True,
             text=True,
         )
-        assert result.returncode != 0
+        assert cli_result.returncode != 0
 
     def test_missing_account_argument_fails(self) -> None:
         import subprocess
         import sys
 
-        result = subprocess.run(
+        cli_result = subprocess.run(
             [
                 sys.executable,
                 "-m",
@@ -171,4 +210,4 @@ class TestFraudScoreCli:
             capture_output=True,
             text=True,
         )
-        assert result.returncode != 0
+        assert cli_result.returncode != 0
