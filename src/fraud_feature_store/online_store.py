@@ -219,6 +219,20 @@ def upsert(
     materialize(transactions_path, store_path, as_of=as_of)
 
 
+def _build_lookup_sql() -> str:
+    """Build the lookup SELECT with an explicit column list from FEATURE_REGISTRY.
+
+    Using SELECT * would silently omit columns if the schema changed without a
+    corresponding registry update.  An explicit list fails at the SQL level if a
+    column is missing, making schema drift immediately visible.
+    """
+    feature_cols = ", ".join(f.name for f in FEATURE_REGISTRY)
+    return (
+        f"SELECT account_id, materialized_at, {feature_cols} "
+        f"FROM {ONLINE_STORE_TABLE} WHERE account_id = ?"
+    )
+
+
 def lookup(
     account_id: str,
     store_path: Path,
@@ -242,7 +256,7 @@ def lookup(
     """
     with duckdb.connect(str(store_path)) as connection:
         table = connection.execute(
-            f"SELECT * FROM {ONLINE_STORE_TABLE} WHERE account_id = ?",
+            _build_lookup_sql(),
             [account_id],
         ).to_arrow_table()
 
