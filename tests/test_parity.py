@@ -293,7 +293,6 @@ class TestOnlineOfflineParity:
         assert offline["txn_count_24h"] == 1
         assert online["txn_count_24h"] == 1
 
-
     def test_double_feature_values_are_pinned_for_acct_a(
         self,
         transactions_path: Path,

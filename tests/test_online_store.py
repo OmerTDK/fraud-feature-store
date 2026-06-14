@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+
 import pytest
 
 from fraud_feature_store.events import TransactionEvent, TransactionType
@@ -310,5 +311,3 @@ class TestOnlineStoreModule:
         assert "cash_out_share_24h" in schema
         assert "seconds_since_last_transaction" in schema
         assert "balance_volatility_24h" in schema
-
-
