@@ -59,7 +59,8 @@ def build_event(
 
 
 # Fixed event fixture with enough history to exercise all 9 features.
-# Three accounts at PARITY_AS_OF; a fourth is in the future (must not appear).
+# Four accounts at PARITY_AS_OF; acct-future has its sole event ingested after
+# PARITY_AS_OF, so all features are zero/null at that timestamp.
 FIXTURE_EVENTS = [
     # acct-a: 3 transactions, diverse types, one late-ingested (excluded on knowability axis)
     build_event(
@@ -104,6 +105,14 @@ FIXTURE_EVENTS = [
         PARITY_AS_OF - timedelta(minutes=10),
         ingested_at=PARITY_AS_OF,
     ),
+    # acct-future: event occurred before PARITY_AS_OF but ingested 1 h after —
+    # invisible on the INGESTED_AT axis at PARITY_AS_OF, so all features are zero/null.
+    build_event(
+        "txn-f1",
+        "acct-future",
+        PARITY_AS_OF - timedelta(minutes=15),
+        ingested_at=PARITY_AS_OF + timedelta(hours=1),
+    ),
 ]
 
 # The fixed set of (account, as_of) pairs the parity harness probes.
@@ -111,6 +120,7 @@ PARITY_PROBES = [
     ("acct-a", PARITY_AS_OF),
     ("acct-b", PARITY_AS_OF),
     ("acct-c", PARITY_AS_OF),
+    ("acct-future", PARITY_AS_OF),
 ]
 
 
@@ -311,6 +321,29 @@ class TestOnlineOfflineParity:
         # stddev_pop([900, 1000]) = 50.0.
         assert offline["balance_volatility_24h"] == 50.0
         assert online["balance_volatility_24h"] == 50.0
+
+    def test_zero_knowable_events_produces_null_feature_vector_on_both_paths(
+        self,
+        transactions_path: Path,
+        online_store_path: Path,
+    ) -> None:
+        """acct-future has its only event ingested after PARITY_AS_OF.
+
+        At PARITY_AS_OF the INGESTED_AT axis sees no events for this account.
+        Count features must be 0, NULL-aggregate features (cash_out_share_24h,
+        seconds_since_last_transaction, balance_volatility_24h) must be None.
+        Both paths must agree.  A bug that drops all-null-feature rows from the
+        online store would cause a LookupError here before any assertion.
+        """
+        offline = _offline_feature_vector(transactions_path, "acct-future", PARITY_AS_OF)
+        online = _online_feature_vector(online_store_path, "acct-future")
+
+        assert offline["txn_count_1h"] == 0
+        assert online["txn_count_1h"] == 0
+        assert offline["cash_out_share_24h"] is None
+        assert online["cash_out_share_24h"] is None
+        assert offline["seconds_since_last_transaction"] is None
+        assert online["seconds_since_last_transaction"] is None
 
 
 class TestParityHarnessKillVerification:
