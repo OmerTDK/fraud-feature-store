@@ -284,6 +284,35 @@ class TestOnlineOfflineParity:
         assert online["txn_count_24h"] == 1
 
 
+    def test_double_feature_values_are_pinned_for_acct_a(
+        self,
+        transactions_path: Path,
+        online_store_path: Path,
+    ) -> None:
+        """Pin concrete expected values for every DOUBLE feature on acct-a.
+
+        Without absolute-value pins a bug that returns 0.0 for all DOUBLE features
+        on both paths would pass the symmetric parity tests.
+        """
+        offline = _offline_feature_vector(transactions_path, "acct-a", PARITY_AS_OF)
+        online = _online_feature_vector(online_store_path, "acct-a")
+
+        # txn-a1 is 30 min (1800 s) before PARITY_AS_OF — the most recent knowable event.
+        assert offline["seconds_since_last_transaction"] == 1800.0
+        assert online["seconds_since_last_transaction"] == 1800.0
+
+        # 24 h window: txn-a1 CASH_OUT 100.00 + txn-a2 PAYMENT 50.00 = 150.00 total.
+        # cash_out_share = 100 / 150.
+        expected_cash_out_share = 100.0 / 150.0
+        assert offline["cash_out_share_24h"] == expected_cash_out_share
+        assert online["cash_out_share_24h"] == expected_cash_out_share
+
+        # 24 h window balance_after values: txn-a1 => 900.00, txn-a2 => 1000.00.
+        # stddev_pop([900, 1000]) = 50.0.
+        assert offline["balance_volatility_24h"] == 50.0
+        assert online["balance_volatility_24h"] == 50.0
+
+
 class TestParityHarnessKillVerification:
     """The parity harness must catch a materialization divergence.
 
