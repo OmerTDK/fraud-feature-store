@@ -159,7 +159,6 @@ def _build_divergence_record(
 def measure_online_skew(
     transactions_path: Path,
     as_of: datetime,
-    tmp_dir: Path | None = None,
 ) -> OnlineSkewSummary:
     """Measure feature divergence between the correct (INGESTED_AT) and naive (EVENT_TIME) paths.
 
@@ -174,12 +173,10 @@ def measure_online_skew(
     Args:
         transactions_path: Landing-zone transactions parquet file.
         as_of: The timestamp to treat as "now" for both serving paths.
-        tmp_dir: Unused; reserved for a future materialized-store comparison variant.
 
     Returns:
         An :class:`OnlineSkewSummary` with exact per-account divergences.
     """
-    del tmp_dir  # reserved for future materialized-store comparison variant
     account_ids = _read_account_ids(transactions_path)
     correct_vectors = _compute_feature_vectors(
         transactions_path, account_ids, as_of, AsOfAxis.INGESTED_AT
