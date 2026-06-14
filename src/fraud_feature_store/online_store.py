@@ -84,8 +84,16 @@ def _timestamp_to_str(ts: datetime) -> str:
 
 
 def _str_to_timestamp(s: str) -> datetime:
-    """Parse the VARCHAR ISO string back to a UTC-aware datetime."""
-    return datetime.fromisoformat(s).replace(tzinfo=UTC)
+    """Parse the VARCHAR ISO string back to a UTC-aware datetime.
+
+    Uses astimezone(UTC) rather than replace(tzinfo=UTC): replace() forcibly
+    relabels the tzinfo field without converting wall-clock time, so a non-UTC
+    offset string (e.g. '2026-03-01T07:00:00-05:00') would produce 07:00+00:00
+    instead of 12:00+00:00.  astimezone() handles any valid ISO offset correctly.
+    In practice _timestamp_to_str always writes '+00:00' strings so fromisoformat
+    already returns a UTC-aware datetime, but astimezone is correct for all inputs.
+    """
+    return datetime.fromisoformat(s).astimezone(UTC)
 
 
 def _feature_column_ddl(features: tuple[FeatureDefinition, ...]) -> str:
