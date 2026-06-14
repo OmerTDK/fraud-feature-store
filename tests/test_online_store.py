@@ -150,6 +150,11 @@ class TestMaterialize:
         store = OnlineStore(store_path)
 
         assert store.account_count() == 2
+        # Feature values must be stable after a second materialize, not accumulated.
+        row = store.get_raw_row("acct-a")
+        assert row is not None
+        assert row["txn_count_1h"] == 1
+        assert row["total_amount_1h"] == Decimal("100.00")
 
 
 class TestUpsert:
