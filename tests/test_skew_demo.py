@@ -304,3 +304,85 @@ class TestSkewKillVerification:
         )
         assert correct_count == 1
         assert naive_count == 2
+
+
+# ---------------------------------------------------------------------------
+# Seed-42 dataset regression pins — exact numbers from the canonical dataset
+# ---------------------------------------------------------------------------
+# These tests require the generated data/ directory to exist.
+# Run 'make generate' first to create data/landing/transactions.parquet and labels.parquet.
+# They are skipped automatically if the data is missing.
+# ---------------------------------------------------------------------------
+
+SEED42_TRANSACTIONS_PATH = Path("data/landing/transactions.parquet")
+SEED42_LABELS_PATH = Path("data/landing/labels.parquet")
+SEED42_TRAINING_CUTOFF = datetime(2026, 2, 15, 0, 0, 0, tzinfo=UTC)
+
+# The as_of where the online-path skew is measurable: 10 minutes into the simulation,
+# two accounts have late-arriving events (event_time < as_of, ingested_at > as_of).
+SEED42_SKEW_AS_OF = datetime(2026, 1, 1, 0, 10, 0, tzinfo=UTC)
+
+requires_seed42_data = pytest.mark.skipif(
+    not SEED42_TRANSACTIONS_PATH.exists(),
+    reason="seed-42 data not generated; run 'make generate' first",
+)
+
+
+class TestSeed42RegressionPins:
+    """Regression-pin the exact divergence figures from the seed-42 dataset.
+
+    These tests lock in the numerical guarantees described in the README so that
+    any code change that silently alters the divergence (e.g. a window boundary
+    change, a generator seed change, a feature registry reorder) fails CI loudly.
+
+    Marked 'requires_seed42_data' because CI runs 'make generate' before 'make test'.
+    """
+
+    @requires_seed42_data
+    def test_label_leakage_correct_row_count_at_feb15_cutoff(self) -> None:
+        """26,661 training rows at the 2026-02-15 cutoff (the leakage-free path)."""
+        result = measure_label_leakage(
+            SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
+        )
+        assert result.correct_row_count == 26661
+
+    @requires_seed42_data
+    def test_label_leakage_leaked_row_count_at_feb15_cutoff(self) -> None:
+        """3,371 extra rows in the naive label join at the 2026-02-15 cutoff."""
+        result = measure_label_leakage(
+            SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
+        )
+        assert result.leaked_row_count == 3371
+
+    @requires_seed42_data
+    def test_label_leakage_leaked_fraud_count_at_feb15_cutoff(self) -> None:
+        """3 of the 3,371 leaked rows are future fraud verdicts."""
+        result = measure_label_leakage(
+            SEED42_TRANSACTIONS_PATH, SEED42_LABELS_PATH, SEED42_TRAINING_CUTOFF
+        )
+        assert result.leaked_fraud_count == 3
+
+    @requires_seed42_data
+    def test_online_skew_account_count_at_sim_start_plus_10min(self) -> None:
+        """2 accounts diverge at 10 minutes into the simulation."""
+        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        assert result.skewed_account_count == 2
+        assert result.total_account_count == 509
+
+    @requires_seed42_data
+    def test_online_skew_acct_00074_inflated_count_at_sim_start_plus_10min(self) -> None:
+        """acct-00074: naive path inflates txn_count_24h from 0 to 1 at sim+10min."""
+        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        acct = next(d for d in result.per_account_divergences if d["account_id"] == "acct-00074")
+        assert acct["correct_txn_count_24h"] == 0
+        assert acct["naive_txn_count_24h"] == 1
+        assert acct["correct_total_amount_24h"] == Decimal("0.00")
+
+    @requires_seed42_data
+    def test_online_skew_acct_00383_inflated_count_at_sim_start_plus_10min(self) -> None:
+        """acct-00383: naive path inflates txn_count_24h from 0 to 1 at sim+10min."""
+        result = measure_online_skew(SEED42_TRANSACTIONS_PATH, SEED42_SKEW_AS_OF)
+        acct = next(d for d in result.per_account_divergences if d["account_id"] == "acct-00383")
+        assert acct["correct_txn_count_24h"] == 0
+        assert acct["naive_txn_count_24h"] == 1
+        assert acct["correct_total_amount_24h"] == Decimal("0.00")
