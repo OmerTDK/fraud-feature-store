@@ -23,7 +23,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run generate-transactions --seed 42
       - run: uv run pdoc fraud_feature_store --output-dir docs/api
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: docs/api
 
