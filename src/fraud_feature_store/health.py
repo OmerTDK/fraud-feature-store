@@ -14,9 +14,7 @@ with out-of-range values or unexpectedly high null rates is immediately surfaced
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 
@@ -24,6 +22,10 @@ from fraud_feature_store._timestamps import str_to_timestamp
 from fraud_feature_store.engine import SET_SESSION_TIMEZONE_UTC
 from fraud_feature_store.features import FEATURE_REGISTRY
 from fraud_feature_store.online_store import METADATA_TABLE, ONLINE_STORE_TABLE
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from pathlib import Path
 
 
 @dataclass(frozen=True)
