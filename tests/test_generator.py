@@ -283,8 +283,8 @@ def test_merchant_destinations_report_zero_balances(stream: GeneratedStream) -> 
 
     assert merchant_destination_transactions
     for transaction in merchant_destination_transactions:
-        assert transaction.destination_balance_before == Decimal("0")
-        assert transaction.destination_balance_after == Decimal("0")
+        assert transaction.destination_balance_before == Decimal(0)
+        assert transaction.destination_balance_after == Decimal(0)
 
 
 def test_fraud_rate_within_realistic_bounds(stream: GeneratedStream) -> None:
