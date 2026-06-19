@@ -30,6 +30,10 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "ARG", "PTH", "RUF", "C4", "FURB
 
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
+skips = [
+    "B608",  # hardcoded SQL: DuckDB is embedded, table names are module-level constants, zero user input
+    "B311",  # random: seeded random.Random used for reproducible synthetic data generation, not security
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
