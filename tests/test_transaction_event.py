@@ -156,7 +156,7 @@ def test_accepts_amount_at_precision_boundary() -> None:
     assert event.origin_balance_before == eighteen_digit_amount
 
 
-@pytest.mark.parametrize("coarse_amount", [Decimal("250"), Decimal("250.5")])
+@pytest.mark.parametrize("coarse_amount", [Decimal(250), Decimal("250.5")])
 def test_accepts_amounts_with_fewer_than_two_decimal_places(coarse_amount: Decimal) -> None:
     event = TransactionEvent(**build_event_payload(amount=coarse_amount))
 
