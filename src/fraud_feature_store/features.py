@@ -1,5 +1,6 @@
 """Typed registry of account-level features — defined once, windows and semantics explicit."""
 
+import re
 from datetime import timedelta
 from typing import Self
 
@@ -11,6 +12,22 @@ AS_OF_PLACEHOLDER = "{as_of}"
 ALLOWED_OUTPUT_DTYPES = frozenset({"BIGINT", "DOUBLE", "DECIMAL(18,2)"})
 
 SNAKE_CASE_PATTERN = r"^[a-z][a-z0-9_]*$"
+
+# Keywords that signal a subquery bypassing the engine's visibility JOIN.
+# Matched at word boundaries, case-insensitive.
+_SUBQUERY_INJECTION_KEYWORDS = frozenset({"SELECT", "FROM", "JOIN", "UNION"})
+_SUBQUERY_PATTERN = re.compile(
+    r"\b(" + "|".join(_SUBQUERY_INJECTION_KEYWORDS) + r")\b",
+    re.IGNORECASE,
+)
+
+# DuckDB DDL type for each allowed output dtype — single authoritative mapping
+# consumed by the offline schema pin and the online store DDL generator.
+DTYPE_TO_DDL: dict[str, str] = {
+    "BIGINT": "BIGINT",
+    "DOUBLE": "DOUBLE",
+    "DECIMAL(18,2)": "DECIMAL(18,2)",
+}
 
 
 class FeatureDefinition(BaseModel):
@@ -39,6 +56,35 @@ class FeatureDefinition(BaseModel):
     dtype: str
     aggregation_sql: str = Field(min_length=1)
     as_of_semantics: str = Field(min_length=1)
+
+    # Optional declared value range for health reporting.
+    # The engine does not enforce this at query time; health.py surfaces violations.
+    min_value: float | None = None
+    max_value: float | None = None
+
+    @model_validator(mode="after")
+    def validate_aggregation_sql_no_subquery(self) -> Self:
+        """Reject aggregation_sql containing subquery keywords.
+
+        A subquery (SELECT/FROM/JOIN/UNION) inside aggregation_sql bypasses the
+        engine's visibility JOIN — the structural firewall that enforces knowability.
+        An expression like ``(SELECT ... FROM events WHERE ...)`` can read rows
+        outside the bounded window and silently leak future events.
+
+        This validator rejects subquery expressions at definition time for all normal
+        ``FeatureDefinition(**kwargs)`` construction paths, including every entry in
+        FEATURE_REGISTRY.  Note: pydantic's ``model_construct()`` bypasses validators;
+        the guard is effective in practice but is not an absolute compile-time invariant.
+        """
+        match = _SUBQUERY_PATTERN.search(self.aggregation_sql)
+        if match:
+            raise ValueError(
+                f"aggregation_sql for feature {self.name!r} contains the keyword "
+                f"{match.group(0)!r}, which would introduce a subquery that bypasses "
+                "the engine's visibility JOIN. Express the aggregation as a DuckDB "
+                "aggregate expression over the 'events' alias only."
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_window_is_positive(self) -> Self:
@@ -158,6 +204,36 @@ BALANCE_VOLATILITY_24H = FeatureDefinition(
     ),
 )
 
+DISTINCT_DESTINATIONS_24H = FeatureDefinition(
+    name="distinct_destinations_24h",
+    window=timedelta(hours=24),
+    dtype="BIGINT",
+    aggregation_sql=("count(DISTINCT events.destination_account_id) FILTER (WHERE {in_window})"),
+    as_of_semantics=(
+        "Number of distinct destination accounts the origin account sent to with "
+        "event_time in (as_of - 24 hours, as_of], using only events knowable at as_of. "
+        "Fan-out to many destinations is a velocity signal for account-takeover fraud."
+    ),
+    min_value=0.0,
+)
+
+IS_FIRST_TRANSACTION = FeatureDefinition(
+    name="is_first_transaction",
+    window=None,
+    dtype="BIGINT",
+    aggregation_sql=("CASE WHEN count(events.transaction_id) = 1 THEN 1 ELSE 0 END"),
+    as_of_semantics=(
+        "1 if this is the account's first and only knowable transaction at as_of "
+        "(exactly one event with ingested_at <= as_of across the full history), "
+        "0 otherwise. An account with no knowable transactions returns 0 (LEFT JOIN "
+        "produces count=0, which is not equal to 1). "
+        "Computed over the same knowable history as all other features; both paths "
+        "apply the same visibility predicate so parity is structural."
+    ),
+    min_value=0.0,
+    max_value=1.0,
+)
+
 FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     _transaction_count_feature("txn_count_1h", timedelta(hours=1), "1 hour"),
     _transaction_count_feature("txn_count_24h", timedelta(hours=24), "24 hours"),
@@ -168,4 +244,6 @@ FEATURE_REGISTRY: tuple[FeatureDefinition, ...] = (
     CASH_OUT_SHARE_24H,
     SECONDS_SINCE_LAST_TRANSACTION,
     BALANCE_VOLATILITY_24H,
+    DISTINCT_DESTINATIONS_24H,
+    IS_FIRST_TRANSACTION,
 )

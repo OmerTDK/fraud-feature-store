@@ -134,7 +134,7 @@ identical values, and the skew demonstration with real numbers.
 - [ ] Meaningful **tests / data contracts** (not just `not_null`/`unique`).
 - [ ] **Observability** where applicable (test results, freshness, anomalies).
 - [ ] A **results section** with quantified outcomes (runtime, cost, test count, savings).
-- [ ] **Generated docs** published.
+- [x] **Generated docs** published (pdoc → GitHub Pages via `.github/workflows/docs.yml`).
 - [ ] A short writeup of the **single hardest design decision**.
 - [ ] Conforms to **Omer's coding standards** (§6).
 - [ ] **Public** repo with a clean history once polished.

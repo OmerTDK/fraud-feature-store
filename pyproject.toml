@@ -15,7 +15,7 @@ build-training-set = "fraud_feature_store.training_cli:main"
 fraud-score = "fraud_feature_store.fraud_score:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0", "bandit>=1.9.4", "pip-audit>=2.10.1"]
+dev = ["pytest>=8.0", "ruff>=0.8", "pre-commit>=4.0", "hypothesis>=6.0", "pdoc>=16.0.0", "bandit>=1.9.4", "pip-audit>=2.10.1"]
 
 [build-system]
 requires = ["uv_build>=0.11.19,<0.12.0"]
